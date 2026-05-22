@@ -19,6 +19,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22.22.0"
+      - name: Activate pinned pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.0.9 --activate
       - run: make build-ui
       - run: |
           set -eu
