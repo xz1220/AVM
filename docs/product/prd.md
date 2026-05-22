@@ -1,10 +1,12 @@
 # Agent VM — 产品需求文档（PRD）
 
-> 最后更新：2026-05-07（v23 — run 路径新增 Agent 定义与 managed config 的对齐原则）
+> 最后更新：2026-05-22（v24 — 明确隔离驱动的产品必要性）
 
 ## 1. 产品定位
 
 Agent VM（`avm`）是 AI Coding Agent 的本地配置管理器。它让用户管理 **Agent**，再把选中的 Agent 应用到 Codex、Claude Code、OpenCode、Cline、Cursor 等 runtime。
+
+AVM 的核心价值不是简单保存多套角色配置，而是让用户可以安全地试验、复现、迁移和销毁一个 Agent 身份，而不用污染真实 runtime 和真实机器状态。
 
 AVM 不应该让用户先理解 runtime 配置文件、skills registry 或 sync。用户真正关心的是：
 
