@@ -80,7 +80,7 @@ func TestBoundary_UsesAVMHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Boundary: %v", err)
 	}
-	want := filepath.Join(tmp, "boundaries", Name, "demo")
+	want := filepath.Join(tmp, "boundaries", "demo", Name)
 	if b.StateDir != want {
 		t.Fatalf("StateDir=%q want %q", b.StateDir, want)
 	}
@@ -379,7 +379,7 @@ func TestLaunchSpec_InheritsParentEnvAndOverridesBoundaryVars(t *testing.T) {
 		t.Errorf("expected PATH=%q (inherited from parent), got %q", dir, got)
 	}
 	// CODEX_HOME must be overridden to the boundary, not the parent value.
-	wantBoundary := filepath.Join(avmHome, "boundaries", Name, "demo")
+	wantBoundary := filepath.Join(avmHome, "boundaries", "demo", Name)
 	if got := spec.Env[EnvHome]; got != wantBoundary {
 		t.Errorf("expected %s=%q (boundary override), got %q", EnvHome, wantBoundary, got)
 	}
@@ -427,7 +427,7 @@ func TestLaunchSpec_CdPinnedToWorkspaceAndUserCwdAsAddDir(t *testing.T) {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
 
-	wantWorkspace := filepath.Join(avmHome, "boundaries", Name, "demo", workspaceDirName)
+	wantWorkspace := filepath.Join(avmHome, "boundaries", "demo", Name, workspaceDirName)
 	if spec.Workdir != wantWorkspace {
 		t.Errorf("Workdir=%q want %q", spec.Workdir, wantWorkspace)
 	}
@@ -449,7 +449,7 @@ func TestLaunchSpec_AddDirOmittedWhenCallerCwdInsideBoundary(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("AVM_HOME", avmHome)
 
-	boundary := filepath.Join(avmHome, "boundaries", Name, "demo")
+	boundary := filepath.Join(avmHome, "boundaries", "demo", Name)
 	workspace := filepath.Join(boundary, workspaceDirName)
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatalf("MkdirAll workspace: %v", err)
@@ -827,7 +827,7 @@ approval_policy = "never"
 		t.Fatalf("LaunchSpec: %v", err)
 	}
 
-	wantBoundary := filepath.Join(avmHome, "boundaries", Name, "mbti")
+	wantBoundary := filepath.Join(avmHome, "boundaries", "mbti", Name)
 	wantWorkspace := filepath.Join(wantBoundary, workspaceDirName)
 	resolvedFakeHome, err := filepath.EvalSymlinks(fakeHome)
 	if err != nil {

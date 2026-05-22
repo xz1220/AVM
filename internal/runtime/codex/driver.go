@@ -478,7 +478,7 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 	if agent.Identity.Name == "" {
 		return runtime.Boundary{}, errors.New("codex: agent identity.name required")
 	}
-	root, err := boundaryStateDir(agent.Identity.Name)
+	root, err := runtime.BoundaryStateDir(Name, agent.Identity.Name)
 	if err != nil {
 		return runtime.Boundary{}, err
 	}
@@ -548,24 +548,6 @@ func inheritEnviron(parent []string) map[string]string {
 		out[e[:i]] = e[i+1:]
 	}
 	return out
-}
-
-// boundaryStateDir computes $AVM_HOME/boundaries/codex/<agent-name> with
-// the same fallback logic as internal/infra/home, but locally so the
-// driver does not depend on that package.
-func boundaryStateDir(agentName string) (string, error) {
-	root := os.Getenv("AVM_HOME")
-	if root == "" {
-		hd, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		if hd == "" {
-			return "", errors.New("codex: empty user home dir")
-		}
-		root = filepath.Join(hd, ".avm")
-	}
-	return filepath.Join(root, "boundaries", Name, agentName), nil
 }
 
 func boundaryWorkspaceDir(boundary string) string {

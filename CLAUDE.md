@@ -55,7 +55,7 @@ Every runtime implements `runtime.Driver` (`internal/runtime/driver.go`) with `F
 Two invariants the application layer relies on:
 
 - **App never writes runtime-managed paths.** Services call `Driver.Plan`, get back `[]runtime.ManagedFile`, and hand them to `infra/managedfile`, which is the only thing that touches those files on disk.
-- **Per-(Agent, runtime) isolation** lives under `$AVM_HOME/boundaries/<runtime>/<agent-name>/`. The driver owns which env vars (e.g. `CODEX_HOME`) point the runtime at that boundary.
+- **Per-(Agent, runtime) isolation** lives under `$AVM_HOME/boundaries/<agent-name>/<runtime>/`. The driver owns which env vars (e.g. `CODEX_HOME`) point the runtime at that boundary.
 
 When adding/changing a runtime, also report every Agent field as `native`, `rendered_as_instructions`, `ignored`, or `unsupported` in the field-mapping output — `avm agent show <name> --runtime <rt>` surfaces it.
 

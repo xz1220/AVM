@@ -64,7 +64,7 @@ func TestBoundary_AllEnvVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Boundary: %v", err)
 	}
-	want := filepath.Join(tmp, "boundaries", Name, "demo")
+	want := filepath.Join(tmp, "boundaries", "demo", Name)
 	if b.StateDir != want {
 		t.Fatalf("StateDir=%q want %q", b.StateDir, want)
 	}
@@ -151,7 +151,7 @@ func TestPlan_Mappings(t *testing.T) {
 	for _, f := range plan.Files {
 		files[f.Path] = f
 	}
-	bnd := filepath.Join(tmp, "boundaries", Name, "demo")
+	bnd := filepath.Join(tmp, "boundaries", "demo", Name)
 	if _, ok := files[filepath.Join(bnd, "CLAUDE.md")]; !ok {
 		t.Fatalf("missing CLAUDE.md in plan files: %+v", files)
 	}
@@ -279,7 +279,7 @@ func TestLaunchSpec_PopulatesEnv(t *testing.T) {
 		t.Errorf("expected PATH inherited from parent, got empty")
 	}
 	// Boundary env must still win over any inherited copy.
-	bnd := filepath.Join(os.Getenv("AVM_HOME"), "boundaries", Name, "demo")
+	bnd := filepath.Join(os.Getenv("AVM_HOME"), "boundaries", "demo", Name)
 	if spec.Env[EnvConfigDir] != bnd {
 		t.Errorf("%s=%q want %q", EnvConfigDir, spec.Env[EnvConfigDir], bnd)
 	}
@@ -310,7 +310,7 @@ func TestPlan_CopiesUserCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	wantPath := filepath.Join(avmHome, "boundaries", Name, "demo", ".credentials.json")
+	wantPath := filepath.Join(avmHome, "boundaries", "demo", Name, ".credentials.json")
 	var found bool
 	for _, f := range plan.Files {
 		if f.Path == wantPath {
@@ -351,7 +351,7 @@ func TestPlan_CopiesUserSettingsLocal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	wantPath := filepath.Join(avmHome, "boundaries", Name, "demo", "settings.local.json")
+	wantPath := filepath.Join(avmHome, "boundaries", "demo", Name, "settings.local.json")
 	for _, f := range plan.Files {
 		if f.Path == wantPath {
 			if string(f.Contents) != string(body) {
@@ -407,7 +407,7 @@ func TestPlan_MergesUserSettings(t *testing.T) {
 		t.Fatalf("Plan: %v", err)
 	}
 
-	settingsPath := filepath.Join(avmHome, "boundaries", Name, "demo", "settings.json")
+	settingsPath := filepath.Join(avmHome, "boundaries", "demo", Name, "settings.json")
 	var rendered []byte
 	for _, f := range plan.Files {
 		if f.Path == settingsPath {
@@ -470,7 +470,7 @@ func TestPlan_DropsLeakedMCPWhenAgentHasNone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	settingsPath := filepath.Join(avmHome, "boundaries", Name, "demo", "settings.json")
+	settingsPath := filepath.Join(avmHome, "boundaries", "demo", Name, "settings.json")
 	for _, f := range plan.Files {
 		if f.Path != settingsPath {
 			continue
@@ -521,7 +521,7 @@ func TestPlan_CopiesUserAuthState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	wantPath := filepath.Join(avmHome, "boundaries", Name, "demo", ".claude.json")
+	wantPath := filepath.Join(avmHome, "boundaries", "demo", Name, ".claude.json")
 	var got map[string]any
 	for _, f := range plan.Files {
 		if f.Path == wantPath {

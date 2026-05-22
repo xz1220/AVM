@@ -344,7 +344,7 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 	if agent.Identity.Name == "" {
 		return runtime.Boundary{}, errors.New("opencode: agent identity.name required")
 	}
-	root, err := boundaryStateDir(agent.Identity.Name)
+	root, err := runtime.BoundaryStateDir(Name, agent.Identity.Name)
 	if err != nil {
 		return runtime.Boundary{}, err
 	}
@@ -393,22 +393,6 @@ func lookupBinary() string {
 		}
 	}
 	return ""
-}
-
-// boundaryStateDir mirrors internal/infra/home semantics.
-func boundaryStateDir(agentName string) (string, error) {
-	root := os.Getenv("AVM_HOME")
-	if root == "" {
-		hd, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		if hd == "" {
-			return "", errors.New("opencode: empty user home dir")
-		}
-		root = filepath.Join(hd, ".avm")
-	}
-	return filepath.Join(root, "boundaries", Name, agentName), nil
 }
 
 // userOpenclawHomes returns ~/.openclaw plus an explicit OPENCLAW_STATE_DIR.

@@ -61,7 +61,7 @@ func TestBoundary_AllEnvVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Boundary: %v", err)
 	}
-	want := filepath.Join(tmp, "boundaries", Name, "demo")
+	want := filepath.Join(tmp, "boundaries", "demo", Name)
 	if b.StateDir != want {
 		t.Fatalf("StateDir=%q want %q", b.StateDir, want)
 	}

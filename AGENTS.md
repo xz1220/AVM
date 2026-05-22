@@ -52,4 +52,4 @@ PRs should include a summary, testing results, and any notes about docs, secrets
 
 ## Security & Configuration Notes
 
-Treat `~/.avm` as the source of truth. `avm init` must not modify runtime config files, and runtime writes go through driver-owned managed paths under `~/.avm/boundaries/<runtime>/<agent>/`. Reference secrets rather than copying them into portable profiles.
+Treat `~/.avm` as the source of truth. `avm init` must not modify runtime config files, and runtime writes go through driver-owned managed paths under `~/.avm/boundaries/<agent>/<runtime>/`. Reference secrets rather than copying them into portable profiles.

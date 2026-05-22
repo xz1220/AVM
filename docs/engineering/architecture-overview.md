@@ -111,7 +111,7 @@ data down.
   `sha256(kind + "\n" + name + "\n" + content_sha256)`, so package provenance
   (`ImportFrom`) is audit-only and never affects which Agent references which
   capability.
-- Per-(Agent, runtime) isolation lives under `$AVM_HOME/boundaries/<runtime>/<agent-name>/`
+- Per-(Agent, runtime) isolation lives under `$AVM_HOME/boundaries/<agent-name>/<runtime>/`
   and the driver owns which env vars point the runtime at it.
 
 ## Where to start reading
