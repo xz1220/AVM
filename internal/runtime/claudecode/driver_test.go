@@ -194,6 +194,38 @@ func TestPlan_Mappings(t *testing.T) {
 	}
 }
 
+func TestPlan_ProfileSharedSkillsMaterialize(t *testing.T) {
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
+	t.Setenv("HOME", t.TempDir())
+
+	shared, err := runtime.ProfileSharedSkillsDir("demo")
+	if err != nil {
+		t.Fatalf("ProfileSharedSkillsDir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(shared, "shared"), 0o755); err != nil {
+		t.Fatalf("mkdir shared skill: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "shared", "SKILL.md"), []byte("# shared\n"), 0o644); err != nil {
+		t.Fatalf("write shared skill: %v", err)
+	}
+
+	d := New(nil)
+	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
+	plan, err := d.Plan(context.Background(), a)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	bnd, _ := d.Boundary(context.Background(), a)
+	want := filepath.Join(bnd.StateDir, "skills", "shared", "SKILL.md")
+	for _, f := range plan.Files {
+		if f.Path == want && string(f.Contents) == "# shared\n" {
+			return
+		}
+	}
+	t.Fatalf("expected profile shared skill at %s, got %+v", want, plan.Files)
+}
+
 func TestDiscoverGlobal_Empty(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(EnvConfigDir, t.TempDir())
@@ -283,6 +315,12 @@ func TestLaunchSpec_PopulatesEnv(t *testing.T) {
 	if spec.Env[EnvConfigDir] != bnd {
 		t.Errorf("%s=%q want %q", EnvConfigDir, spec.Env[EnvConfigDir], bnd)
 	}
+	if spec.Workdir != "" {
+		t.Errorf("Workdir=%q want empty", spec.Workdir)
+	}
+	if len(spec.Args) != 0 {
+		t.Errorf("Args=%+v want empty", spec.Args)
+	}
 	if !spec.Stdin {
 		t.Fatalf("expected Stdin=true")
 	}
@@ -300,6 +338,50 @@ func TestPlan_CopiesUserCredentials(t *testing.T) {
 	credBody := []byte(`{"token":"sekret"}`)
 	if err := os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), credBody, 0o600); err != nil {
 		t.Fatalf("write creds: %v", err)
+	}
+
+	d := New(nil)
+	plan, err := d.Plan(context.Background(), &model.Agent{
+		Identity: model.Identity{Name: "demo"},
+		Runtimes: []model.RuntimePref{{Runtime: Name}},
+	})
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	wantPath := filepath.Join(avmHome, "boundaries", "demo", Name, ".credentials.json")
+	var found bool
+	for _, f := range plan.Files {
+		if f.Path == wantPath {
+			found = true
+			if string(f.Contents) != string(credBody) {
+				t.Errorf("credentials body mismatch: %s vs %s", f.Contents, credBody)
+			}
+			if f.Mode != 0o600 {
+				t.Errorf("creds mode=%v want 0o600", f.Mode)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected boundary credentials copy at %s, got files=%+v", wantPath, plan.Files)
+	}
+}
+
+func TestPlan_CopiesUserCredentialsFromKeychainFallback(t *testing.T) {
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	oldReader := readClaudeKeychainCredentials
+	t.Cleanup(func() { readClaudeKeychainCredentials = oldReader })
+	credBody := []byte(`{"claudeAiOauth":{"accessToken":"token","subscriptionType":"max"}}`)
+	readClaudeKeychainCredentials = func() ([]byte, bool) {
+		return append([]byte(nil), credBody...), true
 	}
 
 	d := New(nil)
@@ -361,6 +443,43 @@ func TestPlan_CopiesUserSettingsLocal(t *testing.T) {
 		}
 	}
 	t.Fatalf("expected settings.local copy at %s, got files=%+v", wantPath, plan.Files)
+}
+
+func TestPlan_CopiesUserConfig(t *testing.T) {
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	body := []byte(`{"primaryApiKey":"test-key"}`)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "config.json"), body, 0o600); err != nil {
+		t.Fatalf("write config.json: %v", err)
+	}
+
+	d := New(nil)
+	plan, err := d.Plan(context.Background(), &model.Agent{
+		Identity: model.Identity{Name: "demo"},
+		Runtimes: []model.RuntimePref{{Runtime: Name}},
+	})
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	wantPath := filepath.Join(avmHome, "boundaries", "demo", Name, ".claude", "config.json")
+	for _, f := range plan.Files {
+		if f.Path == wantPath {
+			if string(f.Contents) != string(body) {
+				t.Errorf("config body mismatch: %s", f.Contents)
+			}
+			if f.Mode != 0o600 {
+				t.Errorf("config mode=%v want 0o600", f.Mode)
+			}
+			return
+		}
+	}
+	t.Fatalf("expected config.json copy at %s, got files=%+v", wantPath, plan.Files)
 }
 
 func TestPlan_MergesUserSettings(t *testing.T) {
@@ -546,6 +665,73 @@ func TestPlan_CopiesUserAuthState(t *testing.T) {
 		if _, leaked := got[k]; leaked {
 			t.Errorf("non-whitelisted key %q leaked into boundary .claude.json: %+v", k, got)
 		}
+	}
+}
+
+func TestPlan_PreservesBoundaryAuthState(t *testing.T) {
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	userState := map[string]any{
+		"oauthAccount": map[string]any{"emailAddress": "user@example.com"},
+		"projects":     map[string]any{"global-project": true},
+	}
+	rawUser, _ := json.Marshal(userState)
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), rawUser, 0o600); err != nil {
+		t.Fatalf("write user ~/.claude.json: %v", err)
+	}
+
+	boundary := filepath.Join(avmHome, "boundaries", "demo", Name)
+	if err := os.MkdirAll(boundary, 0o755); err != nil {
+		t.Fatalf("mkdir boundary: %v", err)
+	}
+	boundaryState := map[string]any{
+		"projects":          map[string]any{"boundary-project": map[string]any{"trusted": true}},
+		"seenNotifications": []any{"n1"},
+	}
+	rawBoundary, _ := json.Marshal(boundaryState)
+	if err := os.WriteFile(filepath.Join(boundary, ".claude.json"), rawBoundary, 0o600); err != nil {
+		t.Fatalf("write boundary .claude.json: %v", err)
+	}
+
+	d := New(nil)
+	plan, err := d.Plan(context.Background(), &model.Agent{
+		Identity: model.Identity{Name: "demo"},
+		Runtimes: []model.RuntimePref{{Runtime: Name}},
+	})
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	wantPath := filepath.Join(boundary, ".claude.json")
+	var got map[string]any
+	for _, f := range plan.Files {
+		if f.Path == wantPath {
+			if err := json.Unmarshal(f.Contents, &got); err != nil {
+				t.Fatalf("invalid JSON: %v\n%s", err, f.Contents)
+			}
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("expected boundary .claude.json at %s, got files=%+v", wantPath, plan.Files)
+	}
+	if _, ok := got["oauthAccount"]; !ok {
+		t.Fatalf("expected user oauthAccount to be overlaid: %+v", got)
+	}
+	projects, ok := got["projects"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected boundary projects to be preserved: %+v", got)
+	}
+	if _, ok := projects["boundary-project"]; !ok {
+		t.Errorf("boundary project state missing: %+v", projects)
+	}
+	if _, leaked := projects["global-project"]; leaked {
+		t.Errorf("user global projects should not be copied into boundary: %+v", projects)
+	}
+	if _, ok := got["seenNotifications"]; !ok {
+		t.Errorf("expected boundary runtime state to be preserved: %+v", got)
 	}
 }
 

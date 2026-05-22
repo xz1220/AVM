@@ -53,13 +53,23 @@ type FieldMapping struct {
 	Note   string
 }
 
+// SkillRoot is a runtime-native directory AVM may scan for SKILL.md
+// directories inside an Agent boundary. A root may contain skills
+// directly (<root>/<skill>/SKILL.md) or bundles that contain multiple
+// skill directories one level below (<root>/<bundle>/<skill>/SKILL.md).
+type SkillRoot struct {
+	Path string
+}
+
 // Boundary describes the isolation boundary for an Agent×runtime
-// combination: a private state dir and the env vars that point the
-// runtime at it. Boundary materialization (e.g. symlinking caps) is
-// performed by infra, not the driver.
+// combination: a private state dir, env vars that point the runtime at
+// it, and runtime-native skill roots AVM can inspect for profile-level
+// shared skills. Boundary materialization is performed by infra, not
+// the driver.
 type Boundary struct {
-	StateDir string
-	Env      map[string]string
+	StateDir   string
+	Env        map[string]string
+	SkillRoots []SkillRoot
 }
 
 // LaunchSpec captures how to spawn the runtime.

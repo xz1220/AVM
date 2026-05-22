@@ -284,6 +284,11 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		Mode:     0o600,
 		Contents: configBytes,
 	})
+	sharedSkillFiles, err := runtime.ProfileSharedSkillFiles(agent.Identity.Name, filepath.Join(bnd.StateDir, "workspace", "skills"), nil)
+	if err != nil {
+		return nil, fmt.Errorf("opencode: profile shared skills: %w", err)
+	}
+	plan.Files = append(plan.Files, sharedSkillFiles...)
 
 	plan.Mappings = append(plan.Mappings,
 		runtime.FieldMapping{
@@ -305,10 +310,10 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		Field: "instructions", Status: model.MappingNative,
 		Note: "written to <stateDir>/agent/AGENTS.md and loaded as developer instructions.",
 	})
-	if len(agent.Skills) > 0 {
+	if len(agent.Skills) > 0 || len(sharedSkillFiles) > 0 {
 		plan.Mappings = append(plan.Mappings, runtime.FieldMapping{
 			Field: "skills", Status: model.MappingNative,
-			Note: "AVM materializes skills under workspace/skills/<id>/SKILL.md.",
+			Note: "profile-shared skills are materialized under workspace/skills/<name>/ for OpenClaw's workspace loader.",
 		})
 	}
 	if len(agent.MCP) > 0 {
@@ -354,6 +359,10 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 			EnvStateDir:   root,
 			EnvConfigPath: filepath.Join(root, "openclaw.json"),
 			EnvAgentDir:   filepath.Join(root, "agent"),
+		},
+		SkillRoots: []runtime.SkillRoot{
+			{Path: filepath.Join(root, "workspace", "skills")},
+			{Path: filepath.Join(root, ".agents", "skills")},
 		},
 	}, nil
 }

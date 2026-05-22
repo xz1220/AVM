@@ -660,6 +660,44 @@ func TestPlan_SkillsMaterialize(t *testing.T) {
 	}
 }
 
+func TestPlan_ProfileSharedSkillsMaterialize(t *testing.T) {
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
+	t.Setenv("HOME", t.TempDir())
+
+	shared, err := runtime.ProfileSharedSkillsDir("demo")
+	if err != nil {
+		t.Fatalf("ProfileSharedSkillsDir: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(shared, "shared"), 0o755); err != nil {
+		t.Fatalf("mkdir shared skill: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "shared", "SKILL.md"), []byte("# shared\n"), 0o644); err != nil {
+		t.Fatalf("write shared skill: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "shared", "script.sh"), []byte("echo shared\n"), 0o755); err != nil {
+		t.Fatalf("write shared script: %v", err)
+	}
+
+	d := New(nil)
+	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
+	plan, err := d.Plan(context.Background(), a)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	bnd, _ := d.Boundary(context.Background(), a)
+	files := map[string]string{}
+	for _, f := range plan.Files {
+		files[f.Path] = string(f.Contents)
+	}
+	if files[filepath.Join(bnd.StateDir, "skills", "shared", "SKILL.md")] != "# shared\n" {
+		t.Fatalf("missing shared skill in plan files: %+v", files)
+	}
+	if files[filepath.Join(bnd.StateDir, "skills", "shared", "script.sh")] != "echo shared\n" {
+		t.Fatalf("missing shared skill helper file: %+v", files)
+	}
+}
+
 func TestPlan_MCPRendersFullSection(t *testing.T) {
 	t.Setenv("AVM_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())

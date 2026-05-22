@@ -9,8 +9,11 @@ import (
 
 	"github.com/xz1220/agent-vm/internal/app/model"
 	"github.com/xz1220/agent-vm/internal/infra/agentstore"
+	"github.com/xz1220/agent-vm/internal/infra/capstore"
 	"github.com/xz1220/agent-vm/internal/infra/process"
 	"github.com/xz1220/agent-vm/internal/runtime"
+	"github.com/xz1220/agent-vm/internal/runtime/claudecode"
+	"github.com/xz1220/agent-vm/internal/runtime/codex"
 )
 
 // fakeWriter is a stand-in for managedfile.Writer that records calls.
@@ -112,6 +115,57 @@ func TestRunner_Preview_HappyPath(t *testing.T) {
 	}
 	if w.dryRunCount != 1 || w.applyCount != 0 {
 		t.Fatalf("preview should DryRun only: dryrun=%d apply=%d", w.dryRunCount, w.applyCount)
+	}
+}
+
+func TestRunner_Preview_ProjectsCodexBoundarySkillsIntoClaudeProfile(t *testing.T) {
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
+	t.Setenv("HOME", t.TempDir())
+
+	repo := agentstore.New(t.TempDir())
+	mkAgentInRepo(t, repo, "mbti", []model.RuntimePref{{Runtime: claudecode.Name}})
+
+	codexBoundary, err := runtime.BoundaryStateDir(codex.Name, "mbti")
+	if err != nil {
+		t.Fatalf("BoundaryStateDir: %v", err)
+	}
+	bundle := filepath.Join(codexBoundary, ".codex", "superpowers", "skills")
+	writeServiceTestSkill(t, filepath.Join(bundle, "plan"), "# plan\n")
+	link := filepath.Join(codexBoundary, ".agents", "skills", "superpowers")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatalf("mkdir link parent: %v", err)
+	}
+	if err := os.Symlink(bundle, link); err != nil {
+		t.Fatalf("symlink bundle: %v", err)
+	}
+
+	caps := capstore.New(t.TempDir())
+	r := NewRunner(
+		repo,
+		registryWith(t, codex.New(caps), claudecode.New(caps)),
+		&fakeWriter{},
+		&fakeProcess{},
+		&fakeLog{},
+	)
+	pv, err := r.Preview(context.Background(), model.RunRequest{
+		Agent:   "mbti",
+		Runtime: claudecode.Name,
+	})
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	wantBoundary := filepath.Join(avmHome, "boundaries", "mbti", claudecode.Name)
+	if pv.Boundary.StateDir != wantBoundary {
+		t.Fatalf("Boundary.StateDir=%q want %q", pv.Boundary.StateDir, wantBoundary)
+	}
+	wantWrite := filepath.Join(wantBoundary, "skills", "plan", "SKILL.md")
+	if !containsString(pv.WritePaths, wantWrite) {
+		t.Fatalf("expected write path %s, got %+v", wantWrite, pv.WritePaths)
+	}
+	shared, _ := runtime.ProfileSharedSkillsDir("mbti")
+	if _, err := os.Stat(filepath.Join(shared, "plan", "SKILL.md")); err != nil {
+		t.Fatalf("expected profile shared skill promoted: %v", err)
 	}
 }
 
@@ -387,4 +441,23 @@ func TestMigrateLegacyBoundary_PreservesExistingPreferredDir(t *testing.T) {
 	if _, err := os.Stat(legacy); err != nil {
 		t.Fatalf("legacy boundary should remain when preferred exists: %v", err)
 	}
+}
+
+func writeServiceTestSkill(t *testing.T, dir, body string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir skill %s: %v", dir, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatalf("write skill %s: %v", dir, err)
+	}
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }

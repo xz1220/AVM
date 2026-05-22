@@ -14,6 +14,7 @@ import (
 	"github.com/xz1220/agent-vm/internal/infra/agentstore"
 	"github.com/xz1220/agent-vm/internal/infra/managedfile"
 	"github.com/xz1220/agent-vm/internal/infra/process"
+	"github.com/xz1220/agent-vm/internal/infra/profileskills"
 	"github.com/xz1220/agent-vm/internal/infra/runlog"
 	"github.com/xz1220/agent-vm/internal/runtime"
 )
@@ -111,12 +112,19 @@ func (s *Runner) loadPlan(ctx context.Context, req model.RunRequest) (*model.Age
 			fmt.Sprintf("resolve runtime %q: %v", rtName, err),
 			map[string]any{"runtime": rtName})
 	}
+	syncWarnings, err := profileskills.Sync(ctx, agent, s.Runtimes)
+	if err != nil {
+		return agent, drv, nil, runtime.Boundary{}, rtName, WrapError(CodeIOFailure, err,
+			fmt.Sprintf("profile shared skill sync failed: %v", err),
+			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
+	}
 	plan, err := drv.Plan(ctx, agent)
 	if err != nil {
 		return agent, drv, nil, runtime.Boundary{}, rtName, WrapError(CodeRuntimePlanFailure, err,
 			fmt.Sprintf("runtime %q failed to render plan: %v", rtName, err),
 			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 	}
+	plan.Warnings = append(plan.Warnings, syncWarnings...)
 	bnd, err := drv.Boundary(ctx, agent)
 	if err != nil {
 		return agent, drv, plan, runtime.Boundary{}, rtName, WrapError(CodeRuntimePlanFailure, err,

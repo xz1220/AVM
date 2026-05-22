@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func (d *Driver) Facts(ctx context.Context) (runtime.Facts, error) {
 			{Code: "claude.split-state", Message: "Claude Code state spans multiple env vars (CLAUDE_CONFIG_DIR, plugin cache, tmp, debug); AVM must set all of them to fully isolate."},
 			{Code: "claude.project-trust", Message: "Project-level settings/MCP/headersHelper are gated behind a trust prompt on first use."},
 			{Code: "claude.auto-memory", Message: "auto-memory writes <CLAUDE_CONFIG_DIR>/projects/<git-root>/memory/MEMORY.md by default; AVM does not manage memory contents."},
-			{Code: "claude.plain-creds", Message: "Non-macOS platforms fall back to plaintext ~/.claude/.credentials.json for OAuth tokens."},
+			{Code: "claude.boundary-creds", Message: "To preserve isolated login, AVM may materialize Claude Code auth credentials from user config or macOS Keychain into the per-Agent boundary as a mode 0600 local state file."},
 		},
 	}, nil
 }
@@ -325,14 +326,31 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		plan.Warnings = append(plan.Warnings, *warning)
 	}
 
-	// Skills: materialize each capstore-resident SKILL.md into the
-	// boundary at skills/<name>/SKILL.md so Claude Code's user-scope
-	// loader picks it up under CLAUDE_CONFIG_DIR.
-	skillFiles, err := d.materializeSkills(bnd.StateDir, agent.Skills)
+	// config.json: best-effort copy of user-level Claude Code auth
+	// config. Current native builds store API-key login state here
+	// (for example primaryApiKey), and HOME is isolated to the
+	// boundary, so .claude.json alone is not enough to appear logged in.
+	if cfgFile, warning := readUserConfig(bnd.StateDir); cfgFile != nil {
+		plan.Files = append(plan.Files, *cfgFile)
+	} else if warning != nil {
+		plan.Warnings = append(plan.Warnings, *warning)
+	}
+
+	// Skills: explicit Agent refs come from capstore; profile-shared
+	// skills are projected from boundaries/<agent>/shared/skills. Both
+	// land under skills/<name>/ because Claude Code's user-scope skill
+	// loader resolves skills from CLAUDE_CONFIG_DIR.
+	skillsRoot := filepath.Join(bnd.StateDir, "skills")
+	skillFiles, explicitSkillNames, err := d.materializeSkills(skillsRoot, agent.Skills)
 	if err != nil {
 		return nil, err
 	}
 	plan.Files = append(plan.Files, skillFiles...)
+	sharedSkillFiles, err := runtime.ProfileSharedSkillFiles(agent.Identity.Name, skillsRoot, explicitSkillNames)
+	if err != nil {
+		return nil, fmt.Errorf("claude-code: profile shared skills: %w", err)
+	}
+	plan.Files = append(plan.Files, sharedSkillFiles...)
 
 	// .credentials.json: best-effort copy from the user-level Claude
 	// Code credentials so per-Agent CLAUDE_CONFIG_DIR doesn't force a
@@ -344,13 +362,14 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		plan.Warnings = append(plan.Warnings, *warning)
 	}
 
-	// .claude.json: pruned auth/subscription/onboarding state.
+	// .claude.json: boundary-local runtime state plus user
+	// auth/subscription/onboarding fields.
 	// Claude Code identifies "logged in" via the oauthAccount field
 	// stored at HOME/.claude.json — without this copy each Agent's
 	// first launch would force a fresh OAuth round. We deliberately
-	// copy only the auth-shaped fields (see authStateKeys); per-user
-	// runtime state like `projects` and `skillUsage` stays out so the
-	// HOME boundary keeps doing its job.
+	// overlay only the auth-shaped fields from the real home (see
+	// authStateKeys); per-user runtime state like `projects` and
+	// `skillUsage` stays out so the HOME boundary keeps doing its job.
 	if authFile, warning := readUserAuthState(bnd.StateDir); authFile != nil {
 		plan.Files = append(plan.Files, *authFile)
 	} else if warning != nil {
@@ -377,10 +396,10 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		Field: "instructions", Status: model.MappingNative,
 		Note: "written to CLAUDE.md (loaded as user/project instructions).",
 	})
-	if len(agent.Skills) > 0 {
+	if len(agent.Skills) > 0 || len(sharedSkillFiles) > 0 {
 		plan.Mappings = append(plan.Mappings, runtime.FieldMapping{
 			Field: "skills", Status: model.MappingNative,
-			Note: "materialized as <CLAUDE_CONFIG_DIR>/skills/<name>/SKILL.md for Claude Code's user-scope loader.",
+			Note: "explicit and profile-shared skills are materialized under <CLAUDE_CONFIG_DIR>/skills/<name>/ for Claude Code's user-scope loader.",
 		})
 	}
 	if len(agent.MCP) > 0 {
@@ -453,38 +472,36 @@ func (d *Driver) resolveMCPConfigs(refs []model.CapabilityRef) ([]resolvedMCP, e
 }
 
 // materializeSkills returns one ManagedFile per skill ref placing the
-// capstore payload at <boundary>/skills/<name>/SKILL.md. Same shape as
-// the codex driver, only the parent dir layout matches Claude Code's
-// user-scope skill loader (CLAUDE_CONFIG_DIR/skills/...).
-func (d *Driver) materializeSkills(boundary string, refs []model.CapabilityRef) ([]runtime.ManagedFile, error) {
+// capstore payload at <skillsRoot>/<name>/SKILL.md.
+func (d *Driver) materializeSkills(skillsRoot string, refs []model.CapabilityRef) ([]runtime.ManagedFile, map[string]struct{}, error) {
+	seen := map[string]struct{}{}
 	if len(refs) == 0 {
-		return nil, nil
+		return nil, seen, nil
 	}
 	if d.Caps == nil {
-		return nil, errors.New("claude-code: capability store not configured")
+		return nil, seen, errors.New("claude-code: capability store not configured")
 	}
-	seen := map[string]struct{}{}
 	out := make([]runtime.ManagedFile, 0, len(refs))
 	for _, ref := range refs {
 		rec, err := d.Caps.Get(ref.ID)
 		if err != nil {
-			return nil, fmt.Errorf("claude-code: skill %s: %w", ref.ID, err)
+			return nil, seen, fmt.Errorf("claude-code: skill %s: %w", ref.ID, err)
 		}
 		if _, dup := seen[rec.Name]; dup {
-			return nil, fmt.Errorf("claude-code: agent has multiple skills named %q; pick one", rec.Name)
+			return nil, seen, fmt.Errorf("claude-code: agent has multiple skills named %q; pick one", rec.Name)
 		}
 		seen[rec.Name] = struct{}{}
 		body, err := d.Caps.ReadPayload(ref.ID)
 		if err != nil {
-			return nil, fmt.Errorf("claude-code: read skill %s payload: %w", ref.ID, err)
+			return nil, seen, fmt.Errorf("claude-code: read skill %s payload: %w", ref.ID, err)
 		}
 		out = append(out, runtime.ManagedFile{
-			Path:     filepath.Join(boundary, "skills", rec.Name, "SKILL.md"),
+			Path:     filepath.Join(skillsRoot, rec.Name, "SKILL.md"),
 			Mode:     0o644,
 			Contents: body,
 		})
 	}
-	return out, nil
+	return out, seen, nil
 }
 
 // readUserLocalSettings copies ~/.claude/settings.local.json into the
@@ -510,6 +527,32 @@ func readUserLocalSettings(boundary string) (*runtime.ManagedFile, *model.Warnin
 	}
 	return &runtime.ManagedFile{
 		Path:     filepath.Join(boundary, "settings.local.json"),
+		Mode:     0o600,
+		Contents: data,
+	}, nil
+}
+
+// readUserConfig copies ~/.claude/config.json into the boundary HOME so
+// Claude Code sees the same local login method inside the Agent
+// boundary. Missing source is silent; real IO failures return a warning.
+func readUserConfig(boundary string) (*runtime.ManagedFile, *model.Warning) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil, nil
+	}
+	src := filepath.Join(home, ".claude", "config.json")
+	data, err := os.ReadFile(src)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, &model.Warning{
+			Code:    "claude.config-read-failed",
+			Message: "could not read user-level config.json: " + err.Error(),
+		}
+	}
+	return &runtime.ManagedFile{
+		Path:     filepath.Join(boundary, ".claude", "config.json"),
 		Mode:     0o600,
 		Contents: data,
 	}, nil
@@ -545,9 +588,14 @@ var authStateKeys = []string{
 }
 
 // readUserAuthState extracts auth/subscription/onboarding fields from
-// ~/.claude.json and writes a pruned copy at <boundary>/.claude.json.
+// ~/.claude.json and writes them at <boundary>/.claude.json.
 // Boundary HOME is <boundary>, so Claude Code reads exactly that file
 // on launch and sees the user as already logged in.
+//
+// Existing boundary-local state is preserved before the user auth fields
+// are overlaid. That keeps trust prompts and other per-Agent Claude Code
+// runtime state inside the boundary without importing the user's global
+// projects/history/skillUsage from the real ~/.claude.json.
 //
 // Missing source returns (nil, nil); IO / parse errors degrade to a
 // Plan warning so the launch still proceeds (user just has to re-OAuth
@@ -575,7 +623,7 @@ func readUserAuthState(boundary string) (*runtime.ManagedFile, *model.Warning) {
 			Message: "could not parse user-level ~/.claude.json: " + err.Error(),
 		}
 	}
-	pruned := map[string]json.RawMessage{}
+	pruned := readBoundaryAuthState(boundary)
 	for _, k := range authStateKeys {
 		if v, ok := full[k]; ok {
 			pruned[k] = v
@@ -598,10 +646,23 @@ func readUserAuthState(boundary string) (*runtime.ManagedFile, *model.Warning) {
 	}, nil
 }
 
-// readUserCredentials copies the user-level Claude Code credentials
-// (~/.claude/.credentials.json) into the boundary so per-Agent
-// CLAUDE_CONFIG_DIR doesn't require a fresh OAuth round. The platform
-// risk note (claude.plain-creds) already covers the security trade-off.
+func readBoundaryAuthState(boundary string) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	raw, err := os.ReadFile(filepath.Join(boundary, ".claude.json"))
+	if err != nil {
+		return out
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]json.RawMessage{}
+	}
+	return out
+}
+
+// readUserCredentials copies user-level Claude Code credentials into
+// the boundary so per-Agent CLAUDE_CONFIG_DIR doesn't require a fresh
+// OAuth round. It first uses ~/.claude/.credentials.json when present,
+// then falls back to the native macOS Keychain item used by current
+// Claude Code builds.
 //
 // Missing source returns (nil, nil); real IO failures return
 // (nil, &Warning) so Plan still proceeds.
@@ -614,6 +675,13 @@ func readUserCredentials(boundary string) (*runtime.ManagedFile, *model.Warning)
 	data, err := os.ReadFile(src)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if keychainData, ok := readClaudeKeychainCredentials(); ok {
+				return &runtime.ManagedFile{
+					Path:     filepath.Join(boundary, ".credentials.json"),
+					Mode:     0o600,
+					Contents: keychainData,
+				}, nil
+			}
 			return nil, nil
 		}
 		return nil, &model.Warning{
@@ -626,6 +694,29 @@ func readUserCredentials(boundary string) (*runtime.ManagedFile, *model.Warning)
 		Mode:     0o600,
 		Contents: data,
 	}, nil
+}
+
+var readClaudeKeychainCredentials = readMacOSClaudeKeychainCredentials
+
+func readMacOSClaudeKeychainCredentials() ([]byte, bool) {
+	if goruntime.GOOS != "darwin" {
+		return nil, false
+	}
+	account := os.Getenv("USER")
+	if account == "" {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "security", "find-generic-password", "-a", account, "-w", "-s", "Claude Code-credentials").Output()
+	if err != nil {
+		return nil, false
+	}
+	out = bytes.TrimRight(out, "\r\n")
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
 }
 
 // Boundary returns the per-Agent state dir and the env vars Claude Code
@@ -658,7 +749,15 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 			EnvTmp:         filepath.Join(root, "tmp"),
 			EnvDebugDir:    filepath.Join(root, "debug"),
 		},
+		SkillRoots: []runtime.SkillRoot{
+			{Path: filepath.Join(root, "skills")},
+			{Path: claudeProjectSkillsDir(root)},
+		},
 	}, nil
+}
+
+func claudeProjectSkillsDir(boundary string) string {
+	return filepath.Join(boundary, ".claude", "skills")
 }
 
 // LaunchSpec describes how to spawn `claude`.

@@ -289,13 +289,19 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		Contents: []byte(renderConfigTOML(mcps)),
 	})
 
-	// Skills: copy each capstore-resident SKILL.md into the boundary
-	// under skills/<name>/SKILL.md so Codex's loader (root #2) finds them.
-	skillFiles, err := d.materializeSkills(bnd.StateDir, agent.Skills)
+	// Skills: explicit Agent refs come from capstore; profile-shared
+	// skills are projected from boundaries/<agent>/shared/skills. Both
+	// land under skills/<name>/ so Codex's user-scope loader finds them.
+	skillFiles, explicitSkillNames, err := d.materializeSkills(bnd.StateDir, agent.Skills)
 	if err != nil {
 		return nil, err
 	}
 	plan.Files = append(plan.Files, skillFiles...)
+	sharedSkillFiles, err := runtime.ProfileSharedSkillFiles(agent.Identity.Name, filepath.Join(bnd.StateDir, "skills"), explicitSkillNames)
+	if err != nil {
+		return nil, fmt.Errorf("codex: profile shared skills: %w", err)
+	}
+	plan.Files = append(plan.Files, sharedSkillFiles...)
 
 	// auth.json: best-effort copy from user-level ~/.codex/auth.json.
 	// Missing source is silently skipped (user not logged in to codex
@@ -331,10 +337,10 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 		Note: "written to <CODEX_HOME>/workspace/AGENTS.md (developer instructions)",
 	})
 
-	if len(agent.Skills) > 0 {
+	if len(agent.Skills) > 0 || len(sharedSkillFiles) > 0 {
 		plan.Mappings = append(plan.Mappings, runtime.FieldMapping{
 			Field: "skills", Status: model.MappingNative,
-			Note: "materialized as <CODEX_HOME>/skills/<name>/SKILL.md for codex's user-scope loader.",
+			Note: "explicit and profile-shared skills are materialized under <CODEX_HOME>/skills/<name>/ for codex's user-scope loader.",
 		})
 	}
 	if len(agent.MCP) > 0 {
@@ -413,27 +419,27 @@ func (d *Driver) resolveMCPConfigs(refs []model.CapabilityRef) ([]resolvedMCP, e
 
 // materializeSkills returns one ManagedFile per skill ref placing the
 // capstore payload at <boundary>/skills/<name>/SKILL.md.
-func (d *Driver) materializeSkills(boundary string, refs []model.CapabilityRef) ([]runtime.ManagedFile, error) {
+func (d *Driver) materializeSkills(boundary string, refs []model.CapabilityRef) ([]runtime.ManagedFile, map[string]struct{}, error) {
+	seen := map[string]struct{}{}
 	if len(refs) == 0 {
-		return nil, nil
+		return nil, seen, nil
 	}
 	if d.Caps == nil {
-		return nil, errors.New("codex: capability store not configured")
+		return nil, seen, errors.New("codex: capability store not configured")
 	}
-	seen := map[string]struct{}{}
 	out := make([]runtime.ManagedFile, 0, len(refs))
 	for _, ref := range refs {
 		rec, err := d.Caps.Get(ref.ID)
 		if err != nil {
-			return nil, fmt.Errorf("codex: skill %s: %w", ref.ID, err)
+			return nil, seen, fmt.Errorf("codex: skill %s: %w", ref.ID, err)
 		}
 		if _, dup := seen[rec.Name]; dup {
-			return nil, fmt.Errorf("codex: agent has multiple skills named %q; pick one", rec.Name)
+			return nil, seen, fmt.Errorf("codex: agent has multiple skills named %q; pick one", rec.Name)
 		}
 		seen[rec.Name] = struct{}{}
 		body, err := d.Caps.ReadPayload(ref.ID)
 		if err != nil {
-			return nil, fmt.Errorf("codex: read skill %s payload: %w", ref.ID, err)
+			return nil, seen, fmt.Errorf("codex: read skill %s payload: %w", ref.ID, err)
 		}
 		out = append(out, runtime.ManagedFile{
 			Path:     filepath.Join(boundary, "skills", rec.Name, "SKILL.md"),
@@ -441,7 +447,7 @@ func (d *Driver) materializeSkills(boundary string, refs []model.CapabilityRef) 
 			Contents: body,
 		})
 	}
-	return out, nil
+	return out, seen, nil
 }
 
 // readUserAuthJSON copies the user-level codex credentials into the
@@ -487,6 +493,10 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 		Env: map[string]string{
 			EnvHome: root,
 			"HOME":  root,
+		},
+		SkillRoots: []runtime.SkillRoot{
+			{Path: filepath.Join(root, "skills")},
+			{Path: filepath.Join(root, ".agents", "skills")},
 		},
 	}, nil
 }

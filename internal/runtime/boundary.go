@@ -37,6 +37,17 @@ func BoundaryStateDir(runtimeName, agentName string) (string, error) {
 	return filepath.Join(root, "boundaries", agentName, runtimeName), nil
 }
 
+// ProfileSharedSkillsDir returns the Agent/Profile-level shared skill
+// root. Runtime-specific boundaries project this directory into their
+// native loaders, but the profile owns the cross-runtime skill set.
+func ProfileSharedSkillsDir(agentName string) (string, error) {
+	root, err := AVMHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "boundaries", agentName, "shared", "skills"), nil
+}
+
 // LegacyBoundaryStateDir returns the pre-reorder boundary path used by
 // older AVM builds. It is kept only for one-way compatibility migration.
 func LegacyBoundaryStateDir(runtimeName, agentName string) (string, error) {
