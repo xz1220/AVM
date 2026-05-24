@@ -62,7 +62,10 @@ func (s *Runner) resolveRuntime(req model.RunRequest, agent *model.Agent) (strin
 	if len(agent.Runtimes) == 0 {
 		return "", NewError(CodeRuntimeMissing,
 			fmt.Sprintf("agent %q has no runtimes configured; pass --runtime", agent.Identity.Name),
-			map[string]any{"agent": agent.Identity.Name})
+			map[string]any{
+				"agent":             agent.Identity.Name,
+				"suggested_command": fmt.Sprintf("avm use %s --runtime <runtime>", agent.Identity.Name),
+			})
 	}
 	if len(agent.Runtimes) == 1 {
 		return agent.Runtimes[0].Runtime, nil
@@ -86,7 +89,11 @@ func (s *Runner) resolveRuntime(req model.RunRequest, agent *model.Agent) (strin
 	}
 	return "", NewError(CodeRuntimeAmbiguous,
 		fmt.Sprintf("agent %q has multiple runtimes; pass --runtime", agent.Identity.Name),
-		map[string]any{"agent": agent.Identity.Name, "runtimes": options})
+		map[string]any{
+			"agent":             agent.Identity.Name,
+			"runtimes":          options,
+			"suggested_command": fmt.Sprintf("avm use %s --runtime %s", agent.Identity.Name, options[0]),
+		})
 }
 
 // loadPlan loads agent + driver and produces a Plan and Boundary.
@@ -310,9 +317,10 @@ func applyDriftPolicy(drift []model.DiffEntry, req model.RunRequest, agentName, 
 		return NewError(CodeDriftDetected,
 			fmt.Sprintf("drift detected for agent %q on runtime %q; pass --drift", agentName, rtName),
 			map[string]any{
-				"agent":   agentName,
-				"runtime": rtName,
-				"entries": drift,
+				"agent":             agentName,
+				"runtime":           rtName,
+				"entries":           drift,
+				"suggested_command": fmt.Sprintf("avm defaults set drift discard --profile %s", agentName),
 			})
 	case model.DriftKeep, model.DriftMerge, model.DriftDiscard:
 		return nil

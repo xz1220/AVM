@@ -7,6 +7,7 @@ package service
 type Container struct {
 	Agents       AgentService
 	Run          RunService
+	Preferences  PreferenceService
 	Packages     PackageService
 	Capabilities CapabilityService
 	Diagnostics  DiagnosticsService

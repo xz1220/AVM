@@ -16,6 +16,7 @@ import (
 	"github.com/xz1220/agent-vm/internal/infra/home"
 	"github.com/xz1220/agent-vm/internal/infra/managedfile"
 	"github.com/xz1220/agent-vm/internal/infra/packageio"
+	"github.com/xz1220/agent-vm/internal/infra/prefstore"
 	"github.com/xz1220/agent-vm/internal/infra/process"
 	"github.com/xz1220/agent-vm/internal/infra/runlog"
 	"github.com/xz1220/agent-vm/internal/presentation/cli"
@@ -85,10 +86,12 @@ func buildDeps() (cli.Deps, error) {
 	log := runlog.New(layout.RunLogDir())
 	writer := managedfile.New()
 	proc := process.New()
+	prefs := prefstore.New(layout.PreferencesPath())
 
 	container := service.Container{
 		Agents:       service.NewAgents(agents, registry, caps),
 		Run:          service.NewRunner(agents, registry, writer, proc, log),
+		Preferences:  service.NewPreferences(agents, registry, prefs),
 		Packages:     service.NewPackages(agents, caps, pkgs),
 		Capabilities: service.NewCapabilities(caps, registry),
 		Diagnostics:  service.NewDiagnostics(agents, registry, log),
