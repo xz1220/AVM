@@ -46,6 +46,7 @@ const (
 type RunPreview struct {
 	Agent      string                `json:"agent"`
 	Runtime    string                `json:"runtime"`
+	Resolution *RunResolution        `json:"resolution,omitempty"`
 	WritePaths []string              `json:"write_paths,omitempty"`
 	Boundary   BoundarySummary       `json:"boundary,omitempty"`
 	Mapping    []FieldMappingSummary `json:"mapping,omitempty"`

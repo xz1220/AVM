@@ -45,6 +45,10 @@ func (l Layout) PackagesDir() string { return filepath.Join(l.Root, "packages") 
 // RunLogDir holds run history records.
 func (l Layout) RunLogDir() string { return filepath.Join(l.Root, "runlog") }
 
+// PreferencesPath stores sticky AVM defaults such as active profile,
+// per-profile runtime, and drift policy preferences.
+func (l Layout) PreferencesPath() string { return filepath.Join(l.Root, "preferences.yaml") }
+
 // BoundaryDir is the per-Agent×runtime isolation parent.
 func (l Layout) BoundaryDir() string { return filepath.Join(l.Root, "boundaries") }
 
