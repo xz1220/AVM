@@ -1,31 +1,27 @@
-# Simplified CLI Experience
+# 简化 CLI 体验方案
 
-## Status
+## 状态
 
-Proposal.
+提案。
 
-This document turns the multi-agent design discussion into an implementation
-plan for making AVM feel closer to `gvm`: short daily commands, one primary
-object in the user's head, and advanced internals available only when needed.
+本文把多代理方案讨论整理成一份可落地的技术设计，目标是让 AVM 的日常命令更接近 `gvm`：命令短、用户心智里只有一个主要对象，高级内部概念只在需要调试或脚本化时出现。
 
-## Problem
+## 问题
 
-The current daily command exposes too much of AVM's internal model:
+当前日常启动命令暴露了过多内部模型：
 
 ```sh
 avm run mbti --runtime claude-code --drift discard
 ```
 
-That command asks the user to understand at least four concepts before the
-first successful run:
+用户第一次成功运行前，就需要理解至少四个概念：
 
-- Agent/profile name: `mbti`.
-- Runtime adapter: `claude-code`.
-- Drift policy: `discard`.
-- Run boundary and managed files, which appear in preview output and warnings.
+- Agent/profile 名称：`mbti`。
+- Runtime 适配器：`claude-code`。
+- Drift 处理策略：`discard`。
+- 运行边界和 managed files，这些还会出现在 preview 输出和 warning 里。
 
-By contrast, tools like `gvm` feel simple because the daily model has one main
-object and a few short verbs:
+相比之下，`gvm` 这类工具感觉简单，是因为日常模型只有一个主对象和少数短动词：
 
 ```sh
 gvm install 1.22.0
@@ -33,28 +29,22 @@ gvm list
 gvm use 1.22.0
 ```
 
-AVM should keep the full explicit command surface for scripts and debugging,
-but the first-run and daily-run path should not require repeated `--runtime`
-and `--drift` flags.
+AVM 应继续保留完整、显式、可脚本化的命令面，但首次使用和日常运行路径不应该要求用户反复输入 `--runtime` 和 `--drift`。
 
-## Product Goal
+## 产品目标
 
-The target mental model is:
+目标用户心智是：
 
-> AVM manages the current agent profile, and `avm run` launches it.
+> AVM 管理当前 agent profile，`avm run` 负责启动它。
 
-Daily users should only need to understand:
+日常用户只需要理解：
 
-- **Profile**: the configured agent identity, instructions, skills, and runtime
-  preferences. This is the primary user-facing object.
-- **Runtime**: the execution engine behind a profile. It should be selected
-  once, inferred when safe, or overridden explicitly.
-- **Skills**: profile-level capabilities. They remain part of profile detail and
-  runtime projection, but do not need a daily top-level command in the first
-  simplified CLI pass.
-- **Defaults**: sticky choices for profile, runtime, and drift behavior.
+- **Profile**：已配置好的 agent 身份、instructions、skills 和 runtime 偏好。这是主要用户对象。
+- **Runtime**：profile 背后的执行引擎。它应该可以被安全推断、一次性选择后记住，或在需要时显式覆盖。
+- **Skills**：profile 具备的能力。第一阶段它仍属于 profile 详情和 runtime 投影，不作为顶层日常命令。
+- **Defaults**：profile、runtime、drift 行为的粘性默认值。
 
-The long-term daily flow should be:
+长期日常流程应变成：
 
 ```sh
 avm setup
@@ -63,70 +53,69 @@ avm use mbti --runtime claude-code --drift discard
 avm run
 ```
 
-After `use`, the short form should be enough:
+执行过 `use` 后，短命令应该足够：
 
 ```sh
 avm run
 ```
 
-For one-off runs, this should also work:
+临时指定 profile 时，也应该可以：
 
 ```sh
 avm run mbti
 ```
 
-The existing explicit form remains valid:
+现有显式形式继续可用：
 
 ```sh
 avm run mbti --runtime claude-code --drift discard
 ```
 
-## Command Tiers
+## 命令分层
 
-### Daily Commands
+### 日常命令
 
-These commands should be shown first in `avm --help` and README quick starts.
+这些命令应优先出现在 `avm --help` 和 README quick start 里。
 
-| Command | Meaning |
+| 命令 | 含义 |
 | --- | --- |
-| `avm setup` | First-run setup and capability import. |
-| `avm list` | List profiles, with current/default markers and resolved runtime. |
-| `avm use <profile>` | Set the active profile and optional defaults. |
-| `avm run [profile]` | Launch the selected or named profile. |
-| `avm defaults` | Show or edit sticky defaults. |
-| `avm doctor` | Diagnose runtime, auth, preferences, and boundary state. |
+| `avm setup` | 首次设置并导入已存在的 runtime capabilities。 |
+| `avm list` | 列出 profiles，标记当前/default 项，并展示解析出的 runtime。 |
+| `avm use <profile>` | 设置 active profile，并可顺手保存 runtime/drift 默认值。 |
+| `avm run [profile]` | 启动当前或指定 profile。 |
+| `avm defaults` | 查看或编辑粘性默认值。 |
+| `avm doctor` | 诊断 runtime、auth、preferences 和 boundary 状态。 |
 
-### Advanced Commands
+### 高级命令
 
-These commands remain stable and scriptable, but are presented as reference or
-debugging commands instead of the normal path.
+这些命令继续稳定、可脚本化，但在文档和帮助里作为 reference/debugging 命令出现，而不是普通用户日常路径。
 
-| Command | Role |
+| 命令 | 角色 |
 | --- | --- |
-| `avm agent ...` | Full profile CRUD and low-level profile inspection. |
-| `avm runtime ...` | Runtime registry and availability inspection. |
-| `avm capability ...` | Low-level capability store operations. |
-| `avm package ...` | Package install/export/inspect lifecycle. |
-| `avm shell ...` | Shell integration management. |
-| `avm status [agent]` | Detailed status report. |
-| `avm completion ...` | Shell completions. |
-| `avm uninstall ...` | Removal workflow. |
+| `avm agent ...` | 完整 profile CRUD 和低层 profile 检查。 |
+| `avm runtime ...` | Runtime registry 和可用性检查。 |
+| `avm capability ...` | Capability store 的低层操作。 |
+| `avm package ...` | Package 安装、导出、检查生命周期。 |
+| `avm shell ...` | Shell integration 管理。 |
+| `avm status [agent]` | 详细状态报告。 |
+| `avm completion ...` | Shell completion。 |
+| `avm uninstall ...` | 卸载流程。 |
 
-## CLI Semantics
+## 命令语义
 
 ### `avm list`
 
-`avm list` is a daily alias for profile listing.
+`avm list` 是面向日常用户的 profile 列表。
 
-It should render:
+它应该展示：
 
-- all installed profiles,
-- the active profile marker,
-- the effective runtime when it can be resolved,
-- drift/default summary when configured,
-- skill count when cheap to compute.
+- 所有已安装 profiles。
+- active profile 标记。
+- 可以解析时展示 effective runtime。
+- 已配置时展示 drift/default 摘要。
+- 计算成本低时展示 skill 数量。
 
-Example:
+示例：
 
 ```text
 * mbti          claude-code   14 skills   drift=discard
@@ -134,15 +123,13 @@ Example:
   docs-writer   --             5 skills    runtime needed
 ```
 
-Machine output should use a dedicated model type, for example
-`[]ProfileListItem`, rather than overloading `AgentSummary` if the resolved
-runtime/default source needs to be included.
+机器输出应使用专门的 model 类型，例如 `[]ProfileListItem`。如果要携带 resolved runtime 和 default source，不要强行塞进现有 `AgentSummary`。
 
 ### `avm use <profile>`
 
-`avm use` writes user intent into AVM-owned preferences.
+`avm use` 把用户意图写入 AVM 管理的 preferences。
 
-Examples:
+示例：
 
 ```sh
 avm use mbti
@@ -150,27 +137,24 @@ avm use mbti --runtime claude-code
 avm use mbti --runtime claude-code --drift discard
 ```
 
-The first implementation should use AVM home as the source of truth:
+第一阶段应继续让 AVM home 作为状态来源：
 
 ```text
 $AVM_HOME/preferences.yaml
 ```
 
-Project-specific preferences may be supported without writing into the project
-by keying entries by canonical working directory inside AVM home. This preserves
-the repository rule that `~/.avm` is the source of truth.
+如果支持 project-specific preferences，也应先把 project path 作为 key 存在 AVM home 里，而不是写入当前项目目录。这样符合仓库当前规则：`~/.avm` 是 source of truth。
 
-Suggested flags:
+建议 flags：
 
-| Flag | Meaning |
+| 参数 | 含义 |
 | --- | --- |
-| `--runtime <runtime>` | Persist the runtime for this profile. |
-| `--drift <policy>` | Persist the drift policy for this profile. |
-| `--scope user` | Default scope; applies across directories. |
-| `--scope project` | Applies to the current project path, stored under AVM home. |
+| `--runtime <runtime>` | 为这个 profile 持久化 runtime。 |
+| `--drift <policy>` | 为这个 profile 持久化 drift policy。 |
+| `--scope user` | 默认 scope，跨目录生效。 |
+| `--scope project` | 对当前 project path 生效，但状态仍存于 AVM home。 |
 
-The command should not launch a runtime. It only updates preferences and prints
-the effective next run:
+这个命令不启动 runtime，只更新 preferences，并打印下一次运行会如何解析：
 
 ```text
 Active profile: mbti
@@ -182,13 +166,13 @@ Next: avm run
 
 ### `avm run [profile]`
 
-`avm run` should accept an optional profile argument:
+`avm run` 接受可选 profile 参数：
 
-- With a profile argument, run that profile.
-- Without a profile argument, resolve the active profile from preferences.
-- Explicit flags still win over all defaults.
+- 带 profile 参数时，运行该 profile。
+- 不带 profile 参数时，从 preferences 解析 active profile。
+- 显式 flags 永远优先于所有默认值。
 
-The run request should be resolved before calling the existing run path:
+运行请求应先被解析，再进入现有 run path：
 
 ```text
 RunIntent
@@ -199,10 +183,9 @@ RunIntent
   -> RunService
 ```
 
-`ResolvedRunRequest` should contain the final profile, runtime, drift policy,
-and resolution sources so renderers and JSON callers can explain what happened.
+`ResolvedRunRequest` 应包含最终 profile、runtime、drift policy 和 resolution sources，这样 human renderer 和 JSON caller 都能解释本次运行为什么这样解析。
 
-Example human output before launch:
+启动前的人类输出示例：
 
 ```text
 Agent:    mbti
@@ -213,9 +196,9 @@ Boundary: /Users/.../.avm/boundaries/mbti/claude-code
 
 ### `avm defaults`
 
-`defaults` is the explicit editor for sticky choices.
+`defaults` 是编辑粘性默认值的显式入口。
 
-Examples:
+示例：
 
 ```sh
 avm defaults
@@ -226,7 +209,7 @@ avm defaults unset runtime --profile mbti
 avm defaults explain
 ```
 
-`explain` should show the resolution chain and source for every value:
+`explain` 应展示每个值的解析链和来源：
 
 ```text
 profile: mbti          from user preferences
@@ -234,37 +217,33 @@ runtime: claude-code   from profile preferences
 drift:   discard       from profile preferences
 ```
 
-## Resolution Rules
+## 解析规则
 
-Each axis resolves independently. The target precedence is:
+每个维度独立解析。目标优先级是：
 
-1. CLI flag or positional argument.
-2. Project-scoped AVM preference.
-3. Profile-scoped AVM preference.
-4. User-scoped AVM preference.
-5. Agent YAML runtime default, when exactly one runtime preference is marked
-   `default: true`.
-6. Single configured runtime on the profile.
-7. Single installed compatible runtime, when compatibility can be established.
-8. Structured error with a concrete suggested command.
+1. CLI flag 或 positional argument。
+2. Project-scoped AVM preference。
+3. Profile-scoped AVM preference。
+4. User-scoped AVM preference。
+5. Agent YAML 里的 runtime default，前提是恰好一个 runtime preference 标了 `default: true`。
+6. Profile 上只配置了一个 runtime。
+7. 已安装且兼容的 runtime 只有一个，且 compatibility 可以被可靠判断。
+8. 返回结构化错误，并给出具体 suggested command。
 
-The Go CLI currently has a stable protocol requirement: it does not prompt.
-Therefore this proposal should not add interactive prompts to the Go CLI. UI
-frontends can still use structured errors to prompt and reissue commands.
+当前 `docs/api/cli-protocol.md` 明确要求 Go CLI 是 plumbing：不做交互 prompt。因此本方案不应给 Go CLI 增加交互式选择。UI frontend 仍可根据结构化错误弹出 prompt，然后重新调用 CLI。
 
-### Runtime Ambiguity
+### 运行时歧义
 
-If runtime resolution fails because multiple choices remain, the error should
-remain structured and actionable.
+如果 runtime 解析失败是因为仍有多个候选项，错误应保持结构化并可操作。
 
-Human example:
+Human 示例：
 
 ```text
 avm: agent "mbti" can run on codex or claude-code; choose once with:
      avm use mbti --runtime claude-code
 ```
 
-JSON example:
+JSON 示例：
 
 ```json
 {
@@ -280,51 +259,49 @@ JSON example:
 }
 ```
 
-### Drift Policy
+### 配置漂移策略
 
-Drift should become a sticky run policy instead of a repeated daily flag.
+Drift 应变成粘性 run policy，而不是日常反复输入的参数。
 
-Existing policies remain:
+现有策略保留：
 
-| Policy | Meaning |
+| 策略 | 含义 |
 | --- | --- |
-| `keep` | Keep existing boundary edits for this run. |
-| `merge` | Merge AVM-managed desired config with drift where supported. |
-| `discard` | Replace drift with the AVM-managed desired state. |
-| empty | Ask/unknown. In the non-interactive CLI this means return `DRIFT_DETECTED`. |
+| `keep` | 本次运行保留已有 boundary edits。 |
+| `merge` | 在支持的地方把 AVM-managed desired config 与 drift 合并。 |
+| `discard` | 用 AVM-managed desired state 替换 drift。 |
+| 空值 | 未选择。非交互 CLI 中意味着返回 `DRIFT_DETECTED`。 |
 
-The safe default is still no implicit destructive action. Users opt into a
-sticky policy:
+安全默认值仍然是不执行隐式破坏性操作。用户通过下面命令显式选择粘性策略：
 
 ```sh
 avm use mbti --drift discard
 ```
 
-Then future runs no longer need:
+之后的运行不再需要：
 
 ```sh
 --drift discard
 ```
 
-When drift is detected and no policy can be resolved, keep the existing
-`DRIFT_DETECTED` behavior but add a suggested command:
+如果检测到 drift 且没有可解析策略，保持现有 `DRIFT_DETECTED` 行为，但增加 suggested command：
 
 ```text
 avm: managed runtime files changed; choose a policy once with:
      avm defaults set drift discard --profile mbti
 ```
 
-## Preference Data Model
+## 默认值数据模型
 
-The first implementation should keep preferences in AVM home.
+第一阶段 preferences 应保存在 AVM home。
 
-Suggested file:
+建议文件：
 
 ```text
 $AVM_HOME/preferences.yaml
 ```
 
-Suggested schema:
+建议 schema：
 
 ```yaml
 version: 1
@@ -347,21 +324,19 @@ projects:
         runtime: claude-code
 ```
 
-Rules:
+规则：
 
-- User and project preferences are AVM state, not portable package content.
-- Agent YAML remains the portable profile definition.
-- Preferences never copy secrets.
-- Runtime boundary content remains under
-  `$AVM_HOME/boundaries/<agent>/<runtime>/`.
-- Writes should be atomic and mode `0600` because preferences can contain local
-  paths.
+- User 和 project preferences 是 AVM state，不是 portable package 内容。
+- Agent YAML 仍是 portable profile definition。
+- Preferences 不复制 secrets。
+- Runtime boundary 内容仍位于 `$AVM_HOME/boundaries/<agent>/<runtime>/`。
+- 写入应是 atomic，并使用 `0600` mode，因为 preferences 可能包含本机路径。
 
-## Architecture
+## 架构设计
 
-### Application Model
+### 应用模型层
 
-Add model types for preference and resolution results:
+新增 preference 和 resolution 相关 model 类型：
 
 ```go
 type PreferenceScope string
@@ -388,24 +363,24 @@ type ResolvedRunRequest struct {
 }
 ```
 
-The exact field placement can differ, but the product model should distinguish:
+最终字段可以根据实现调整，但产品模型必须区分：
 
-- user intent,
-- persisted preferences,
-- resolved request,
-- resolution source.
+- 用户意图。
+- 持久化 preferences。
+- 已解析请求。
+- 解析来源。
 
-### Application Service
+### 应用服务层
 
-Add services that own product rules:
+新增拥有产品规则的服务：
 
-| Service | Responsibility |
+| 服务 | 职责 |
 | --- | --- |
-| `PreferenceService` | Read/write active profile and sticky defaults. |
-| `RunResolver` | Resolve profile, runtime, and drift into a `RunRequest`. |
-| `ProfileFacade` | Daily list/use operations over existing AgentService. |
+| `PreferenceService` | 读写 active profile 和粘性 defaults。 |
+| `RunResolver` | 将 profile、runtime、drift 解析为显式 `RunRequest`。 |
+| `ProfileFacade` | 面向日常命令的 list/use 入口，复用现有 AgentService。 |
 
-`RunService` should continue to own execution:
+`RunService` 继续拥有执行流程：
 
 ```text
 load agent
@@ -417,32 +392,30 @@ launch process
 record run
 ```
 
-The new resolver should sit before `RunService` and produce the explicit
-request that `RunService` already expects.
+新的 resolver 位于 `RunService` 之前，产出 `RunService` 现有逻辑已经能理解的显式 request。
 
-### Infrastructure
+### 基础设施层
 
-Add an AVM-owned preference store:
+新增 AVM-owned preference store：
 
 ```text
 internal/infra/prefstore
 ```
 
-Responsibilities:
+职责：
 
-- load `$AVM_HOME/preferences.yaml`,
-- save atomically,
-- validate schema version,
-- preserve unknown future fields only if the implementation can do so safely,
-- canonicalize project paths before lookup,
-- avoid importing runtime packages.
+- 读取 `$AVM_HOME/preferences.yaml`。
+- 原子写入。
+- 校验 schema version。
+- 只有在实现上能安全保留时，才保留未知 future fields。
+- lookup project scope 前 canonicalize project path。
+- 不 import runtime packages。
 
-The store should not decide runtime or drift policy. It only reads and writes
-data.
+Store 不决定 runtime 或 drift policy。它只读写数据。
 
-### Presentation
+### 表现层
 
-Add daily cobra commands:
+新增日常 cobra commands：
 
 ```text
 internal/presentation/cli/list.go
@@ -450,27 +423,25 @@ internal/presentation/cli/use.go
 internal/presentation/cli/defaults.go
 ```
 
-Update `run.go` so `avm run [agent]` accepts zero or one argument. The command
-builds a `RunIntent`, calls the resolver, and then calls the existing runner.
+更新 `run.go`，让 `avm run [agent]` 接受零个或一个 profile 参数。命令构造 `RunIntent`，调用 resolver，然后调用现有 runner。
 
-Presentation owns:
+表现层拥有：
 
-- command names and flags,
-- human and JSON rendering,
-- help grouping,
-- error rendering.
+- command names 和 flags。
+- human 和 JSON rendering。
+- help grouping。
+- error rendering。
 
-Presentation must not own:
+表现层不拥有：
 
-- runtime selection policy,
-- drift selection policy,
-- preference merge rules,
-- runtime compatibility rules.
+- runtime selection policy。
+- drift selection policy。
+- preference merge rules。
+- runtime compatibility rules。
 
-### Runtime Integration
+### 运行时集成层
 
-Runtime drivers should not know about `use`, `defaults`, or profile activation.
-They may expose additional metadata later:
+Runtime drivers 不应知道 `use`、`defaults` 或 profile activation。后续它们可以暴露更多 metadata：
 
 ```go
 type RuntimeFacts struct {
@@ -480,124 +451,110 @@ type RuntimeFacts struct {
 }
 ```
 
-That metadata can improve auto-resolution, but the resolver remains the owner
-of selection policy.
+这些 metadata 可以改善自动解析，但 selection policy 仍属于 resolver。
 
-## CLI Protocol Impact
+## 命令行协议影响
 
-The existing `docs/api/cli-protocol.md` contract says the Go CLI never prompts.
-This proposal keeps that invariant.
+现有 `docs/api/cli-protocol.md` 约定 Go CLI 不 prompt。本文保持这个约束。
 
-New commands need JSON payloads and error details:
+新增命令需要 JSON payload 和错误细节：
 
-| Command | JSON payload |
+| 命令 | JSON 输出 |
 | --- | --- |
 | `avm list --json` | `[]ProfileListItem` |
 | `avm use --json` | `UseResult` |
 | `avm defaults --json` | `PreferencesView` |
 | `avm defaults explain --json` | `ResolutionExplanation` |
 
-Existing errors can be extended non-breakingly by adding `suggested_command` to
-`details` for:
+可以用非破坏方式给现有错误的 `details` 增加 `suggested_command`：
 
-- `RUNTIME_AMBIGUOUS`,
-- `RUNTIME_MISSING`,
-- `DRIFT_DETECTED`,
-- `MISSING_INPUT`.
+- `RUNTIME_AMBIGUOUS`
+- `RUNTIME_MISSING`
+- `DRIFT_DETECTED`
+- `MISSING_INPUT`
 
-## Migration and Compatibility
+## 迁移与兼容
 
-Compatibility rules:
+兼容规则：
 
-- Keep `avm agent`, `avm capability`, `avm runtime`, and `avm package`.
-- Keep `avm run <agent> --runtime <runtime> --drift <policy>`.
-- Add daily commands as facades, not replacements.
-- Keep Agent YAML as the portable definition; do not write preferences into
-  package exports.
-- On first use of `avm run <agent> --runtime <runtime> --drift <policy>`, it is
-  acceptable to print a one-time tip:
+- 保留 `avm agent`、`avm capability`、`avm runtime`、`avm package`。
+- 保留 `avm run <agent> --runtime <runtime> --drift <policy>`。
+- 新增日常 commands 作为 facade，而不是替代旧命令。
+- Agent YAML 继续作为 portable definition；preferences 不写入 package export。
+- 用户第一次使用 `avm run <agent> --runtime <runtime> --drift <policy>` 时，可以打印一次提示：
 
 ```text
 Tip: save this choice with:
   avm use mbti --runtime claude-code --drift discard
 ```
 
-Suggested rollout:
+建议落地顺序：
 
-1. Add `prefstore`, model types, and `PreferenceService`.
-2. Add `avm defaults` and `avm use`.
-3. Teach `avm run` to resolve missing profile/runtime/drift from preferences.
-4. Add `avm list` as the daily profile list.
-5. Update help output and README quick start.
-6. Update CLI protocol docs with the new JSON payloads.
+1. 新增 `prefstore`、model types 和 `PreferenceService`。
+2. 新增 `avm defaults` 和 `avm use`。
+3. 让 `avm run` 从 preferences 解析缺失的 profile/runtime/drift。
+4. 新增 `avm list` 作为日常 profile list。
+5. 更新 help output 和 README quick start。
+6. 更新 CLI protocol docs，补充新增 JSON payloads。
 
-## Risks
+## 风险
 
-| Risk | Mitigation |
+| 风险 | 缓解 |
 | --- | --- |
-| Hidden defaults make runs feel surprising. | Always render resolution source in human mode; provide `avm defaults explain`. |
-| Sticky `discard` can overwrite boundary edits. | Never default to `discard`; require explicit `use` or `defaults set`. |
-| Project-specific behavior creates confusion. | Store project scope under AVM home and show the matched path in `explain`. |
-| Existing scripts depend on current commands. | Preserve all current command forms and error codes. |
-| CLI starts prompting and breaks automation. | Keep Go CLI non-interactive; UI prompts by interpreting structured errors. |
-| Runtime auto-selection picks the wrong adapter. | Only auto-select on exact single candidate; otherwise return an actionable error. |
-| Preference file races during concurrent runs. | Use atomic writes and, if needed, a lock file around preference updates. |
+| 隐式 defaults 让运行结果变得意外。 | 人类可读输出总是展示 resolution source，并提供 `avm defaults explain`。 |
+| 粘性 `discard` 可能覆盖 boundary edits。 | 永不默认 `discard`；必须由 `use` 或 `defaults set` 显式选择。 |
+| 项目级行为让用户困惑。 | Project scope 仍存于 AVM home，并在 `explain` 中展示匹配路径。 |
+| 现有脚本依赖当前命令。 | 保留所有当前命令形式和 error codes。 |
+| CLI 开始 prompt 后破坏自动化。 | Go CLI 保持非交互；UI 通过结构化错误 prompt 并重新调用。 |
+| Runtime 自动选择选错 adapter。 | 只在精确单候选时自动选择；否则返回可操作错误。 |
+| 并发运行时 preferences 文件竞争。 | 使用 atomic writes；如有必要增加 lock file。 |
 
-## Test Plan
+## 测试计划
 
-### Unit Tests
+### 单元测试
 
-- Preference store load/save, missing file, malformed YAML, schema version.
-- Path canonicalization for project-scoped preferences.
-- Resolution precedence:
-  - CLI flag,
-  - project preference,
-  - profile preference,
-  - user default,
-  - Agent YAML default runtime,
-  - single configured runtime,
-  - ambiguity error.
-- Drift resolution with no default, profile default, and CLI override.
-- Suggested commands on runtime and drift errors.
+- Preference store load/save、missing file、malformed YAML、schema version。
+- Project-scoped preferences 的 path canonicalization。
+- Resolution precedence：
+  - CLI flag。
+  - Project preference。
+  - Profile preference。
+  - User default。
+  - Agent YAML default runtime。
+  - Single configured runtime。
+  - Ambiguity error。
+- Drift resolution：无 default、profile default、CLI override。
+- Runtime 和 drift 错误中的 suggested commands。
 
-### Service Tests
+### 服务测试
 
-- `avm use` updates active profile without touching Agent YAML.
-- `avm use --runtime` rejects unknown runtimes.
-- `avm run` without an argument uses active profile.
-- `avm run <profile>` uses persisted runtime and drift policy.
-- Existing explicit `avm run <profile> --runtime ... --drift ...` remains
-  unchanged.
+- `avm use` 更新 active profile，但不触碰 Agent YAML。
+- `avm use --runtime` 拒绝未知 runtime。
+- `avm run` 不带参数时使用 active profile。
+- `avm run <profile>` 使用持久化 runtime 和 drift policy。
+- 现有显式 `avm run <profile> --runtime ... --drift ...` 行为保持不变。
 
-### CLI Tests
+### 命令行测试
 
-- Human output for `avm list`, `avm use`, `avm defaults`, `avm defaults explain`.
-- JSON output payloads for new commands.
-- `avm run` accepts zero or one profile argument.
-- Non-interactive ambiguity returns an error; it never blocks waiting for input.
-- Help output lists daily commands first and advanced commands separately.
+- `avm list`、`avm use`、`avm defaults`、`avm defaults explain` 的 human output。
+- 新命令的 JSON output payload。
+- `avm run` 接受零个或一个 profile 参数。
+- 非交互歧义返回错误，不等待输入。
+- Help output 优先展示日常命令，并将高级命令分组。
 
-### Integration Tests
+### 集成测试
 
-Use `t.TempDir()` and a fake runtime registry:
+使用 `t.TempDir()` 和 fake runtime registry：
 
-1. New user runs `avm use mbti --runtime claude-code --drift discard`, then
-   `avm run`.
-2. Multiple runtimes and no default returns `RUNTIME_AMBIGUOUS` with a suggested
-   `avm use` command.
-3. Drift detected with no default returns `DRIFT_DETECTED` with a suggested
-   `avm defaults set drift ...` command.
-4. Explicit flags override stored preferences.
-5. Project-scoped preferences override user-scoped preferences only when the
-   current working directory matches.
+1. 新用户运行 `avm use mbti --runtime claude-code --drift discard`，随后运行 `avm run`。
+2. 多 runtime 且无 default 时，返回带 suggested `avm use` 命令的 `RUNTIME_AMBIGUOUS`。
+3. 检测到 drift 且无 default 时，返回带 suggested `avm defaults set drift ...` 命令的 `DRIFT_DETECTED`。
+4. 显式 flags 覆盖 stored preferences。
+5. 当前工作目录匹配时，project-scoped preferences 覆盖 user-scoped preferences。
 
-## Open Questions
+## 未决问题
 
-1. Should `profile` become the public word everywhere, with `agent` retained as
-   a compatibility namespace, or should docs use "Agent profile" for a while?
-2. Should project scope be included in phase 1, or should the first cut only
-   support user/profile defaults under AVM home?
-3. Should `avm setup` ask for default drift in an external UI flow, or should it
-   remain purely diagnostic/import-oriented?
-4. Should `avm list` show packages and runtimes via `avm list runtimes` /
-   `avm list packages`, or should daily list stay profile-only?
+1. Public terminology 是否应完全改成 `profile`，并把 `agent` 保留为兼容 namespace？还是先在文档里使用 "Agent profile" 过渡？
+2. Phase 1 是否包含 project scope，还是先只支持 AVM home 下的 user/profile defaults？
+3. `avm setup` 是否应在外部 UI flow 里询问默认 drift，还是继续只负责诊断和导入？
+4. `avm list` 是否需要支持 `avm list runtimes` / `avm list packages`，还是保持 profile-only？
