@@ -49,8 +49,9 @@ Daily users should only need to understand:
   preferences. This is the primary user-facing object.
 - **Runtime**: the execution engine behind a profile. It should be selected
   once, inferred when safe, or overridden explicitly.
-- **Skills**: profile-level capabilities. This is the user-facing name for the
-  capability surface in daily commands.
+- **Skills**: profile-level capabilities. They remain part of profile detail and
+  runtime projection, but do not need a daily top-level command in the first
+  simplified CLI pass.
 - **Defaults**: sticky choices for profile, runtime, and drift behavior.
 
 The long-term daily flow should be:
@@ -92,7 +93,6 @@ These commands should be shown first in `avm --help` and README quick starts.
 | `avm list` | List profiles, with current/default markers and resolved runtime. |
 | `avm use <profile>` | Set the active profile and optional defaults. |
 | `avm run [profile]` | Launch the selected or named profile. |
-| `avm skills [profile]` | Show profile skills; later add/remove/search skills. |
 | `avm defaults` | Show or edit sticky defaults. |
 | `avm doctor` | Diagnose runtime, auth, preferences, and boundary state. |
 
@@ -210,32 +210,6 @@ Runtime:  claude-code (from preferences)
 Drift:    discard (from preferences)
 Boundary: /Users/.../.avm/boundaries/mbti/claude-code
 ```
-
-### `avm skills [profile]`
-
-`skills` is the daily facade over capabilities.
-
-Phase 1:
-
-```sh
-avm skills
-avm skills mbti
-```
-
-It should show profile-shared and explicitly referenced skills using user-facing
-names, not capability IDs.
-
-Phase 2:
-
-```sh
-avm skills add <skill>
-avm skills remove <skill>
-avm skills search <query>
-avm skills update
-```
-
-The low-level `capability` namespace remains the authoritative import/show/list
-surface for scripts.
 
 ### `avm defaults`
 
@@ -430,7 +404,6 @@ Add services that own product rules:
 | `PreferenceService` | Read/write active profile and sticky defaults. |
 | `RunResolver` | Resolve profile, runtime, and drift into a `RunRequest`. |
 | `ProfileFacade` | Daily list/use operations over existing AgentService. |
-| `SkillFacade` | Daily skills view over capability store and profile-shared skills. |
 
 `RunService` should continue to own execution:
 
@@ -475,7 +448,6 @@ Add daily cobra commands:
 internal/presentation/cli/list.go
 internal/presentation/cli/use.go
 internal/presentation/cli/defaults.go
-internal/presentation/cli/skills.go
 ```
 
 Update `run.go` so `avm run [agent]` accepts zero or one argument. The command
@@ -505,7 +477,6 @@ type RuntimeFacts struct {
     Name      string
     Available bool
     Version   string
-    SupportsSkills bool
 }
 ```
 
@@ -525,7 +496,6 @@ New commands need JSON payloads and error details:
 | `avm use --json` | `UseResult` |
 | `avm defaults --json` | `PreferencesView` |
 | `avm defaults explain --json` | `ResolutionExplanation` |
-| `avm skills --json` | `[]ProfileSkillSummary` |
 
 Existing errors can be extended non-breakingly by adding `suggested_command` to
 `details` for:
@@ -558,9 +528,8 @@ Suggested rollout:
 2. Add `avm defaults` and `avm use`.
 3. Teach `avm run` to resolve missing profile/runtime/drift from preferences.
 4. Add `avm list` as the daily profile list.
-5. Add `avm skills` as a daily facade over skills/capabilities.
-6. Update help output and README quick start.
-7. Update CLI protocol docs with the new JSON payloads.
+5. Update help output and README quick start.
+6. Update CLI protocol docs with the new JSON payloads.
 
 ## Risks
 
