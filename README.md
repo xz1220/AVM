@@ -107,7 +107,8 @@ avm agent create \
 ### 3. Inspect and edit
 
 ```bash
-avm agent list
+avm list
+avm agent list                         # lower-level Agent CRUD list
 avm agent show backend-coder
 avm agent show backend-coder --runtime codex   # how each field maps to the runtime
 avm agent edit backend-coder --skill git --skill test --skill review
@@ -123,14 +124,19 @@ them first with `avm agent show <name> --json`.
 ### 4. Run
 
 ```bash
+avm use backend-coder --runtime codex --drift discard
+avm run                                # uses the active profile
 avm run backend-coder
-avm run backend-coder --runtime codex      # required when the Agent has multiple runtimes
+avm run backend-coder --runtime codex      # one-run override
 avm run backend-coder --preview            # show the plan; do not launch
 avm run backend-coder --drift merge        # acknowledge drift between AVM and existing managed config
+avm defaults                              # inspect sticky defaults
+avm defaults explain                      # show where run values come from
 ```
 
 `avm run` propagates the runtime's exit code so shell scripts can branch on
-it.
+it. Sticky defaults are stored under `~/.avm/preferences.yaml`; AVM does not
+write them into your project directory.
 
 ### 5. Share via Packages
 

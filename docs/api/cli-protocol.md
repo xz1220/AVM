@@ -29,8 +29,9 @@ not change that — it only changes how the failure is described.
 | `0` | Success |
 | non-zero | Failure. Specific code is the runtime process exit code for `avm run`; for other commands it is `1`. |
 
-`avm run <agent>` propagates the runtime's own exit code so shell
-scripts can branch on it (`avm run x; echo $?`).
+`avm run [profile]` propagates the runtime's own exit code so shell
+scripts can branch on it (`avm run x; echo $?`). When `profile` is
+omitted, the CLI resolves it from AVM preferences.
 
 ## 3. Success output (JSON mode)
 
@@ -47,6 +48,12 @@ omitted (`omitempty`).
 
 | Command | Success payload |
 | --- | --- |
+| `avm list` | `[]ProfileListItem` |
+| `avm use <profile>` | `UseResult` |
+| `avm defaults` | `PreferencesView` |
+| `avm defaults set <profile\|runtime\|drift> <value>` | `PreferencesView` |
+| `avm defaults unset <profile\|runtime\|drift>` | `PreferencesView` |
+| `avm defaults explain` | `ResolutionExplanation` |
 | `avm agent create` | `Agent` |
 | `avm agent list` | `[]AgentSummary` |
 | `avm agent show <name>` | `AgentDetail` |
@@ -54,8 +61,8 @@ omitted (`omitempty`).
 | `avm agent delete <name>` | literal `null` |
 | `avm agent clone <name> --name <new>` | `Agent` |
 | `avm agent rename <old> <new>` | `Agent` |
-| `avm run <agent> --preview` | `RunPreview` |
-| `avm run <agent>` | `RunResult` |
+| `avm run [profile] --preview` | `RunPreview` |
+| `avm run [profile]` | `RunResult` |
 | `avm package list` | `[]PackageSummary` |
 | `avm package show <name>` | `PackageDetail` |
 | `avm package install <file>` | `InstallResult` |
@@ -78,6 +85,7 @@ The model types live in `internal/app/model/`. JSON tags on the Go
 structs are the source of truth for field names. See:
 
 - `agent.go` — `Agent`, `Identity`, `Instructions`, `CapabilityRef`, `RuntimePref`, `AgentSummary`, `AgentDetail`, `RuntimeMappingSummary`, `FieldMappingSummary`
+- `preferences.go` — `Preferences`, `ProfilePreference`, `ProjectPreference`, `RunIntent`, `RunResolution`, `ResolvedRunRequest`, `UseResult`, `PreferencesView`, `ResolutionExplanation`, `ProfileListItem`
 - `capability.go` — `CapabilityID`, `CapabilityKind`, `CapabilitySource`, `CapabilityRecord`, `GlobalCapability`, `CapabilityCandidate`
 - `run.go` — `RunRequest`, `RunPreview`, `RunResult`, `RunRecord`, `BoundarySummary`, `MappingStatus`, `DriftPolicy`, `DiffEntry`, `Warning`
 - `package.go` — `PackageManifest`, `PackageSummary`, `PackageDetail`, `InstallRequest`/`Result`, `ExportRequest`/`Result`, `ConflictResolution`
@@ -118,17 +126,17 @@ Human mode prints `avm: <message>` to stderr instead.
 | `AGENT_NOT_FOUND` | `agent show`/`edit`/`delete`/`clone`/`rename`, `run`, `package export`, `package uninstall` | `{"name": string}` | The named Agent does not exist. |
 | `AGENT_INVALID_NAME` | `agent create`/`edit`/`clone`/`rename` (when name is non-empty but malformed) | `{"name": string}` | Name failed regex `^[a-z][a-z0-9-]{0,62}$`. |
 | `RUNTIME_NOT_FOUND` | `run`, `agent show` mapping render | `{"runtime": string}` | Runtime name not registered in the driver registry. |
-| `RUNTIME_AMBIGUOUS` | `run` | `{"agent": string, "runtimes": [string]}` | Agent has multiple runtimes and no `--runtime` was supplied. UI: prompt the user to pick one of `details.runtimes` and re-issue with `--runtime`. |
-| `RUNTIME_MISSING` | `run` | `{"agent": string}` | Agent has no runtimes configured at all. Caller can pass `--runtime`. |
+| `RUNTIME_AMBIGUOUS` | `run` | `{"agent": string, "runtimes": [string], "suggested_command": string}` | Agent has multiple runtimes and neither `--runtime` nor preferences selected one. UI: prompt the user to pick one of `details.runtimes` and re-issue with `--runtime`, or persist it with `avm use`. |
+| `RUNTIME_MISSING` | `run` | `{"agent": string, "suggested_command": string}` | Agent has no runtimes configured at all and AVM cannot infer one. Caller can pass `--runtime` or persist one with `avm use`. |
 | `RUNTIME_BINARY_MISSING` | `run` (driver returned process error) | `{"runtime": string, "agent": string}` | Runtime binary not on PATH or failed to launch. |
 | `RUNTIME_PLAN_FAILURE` | `run`, `agent show` | `{"runtime": string, "agent": string}` | Driver's `Plan` or `LaunchSpec` returned an error. |
-| `DRIFT_DETECTED` | `run` | `{"agent": string, "runtime": string, "entries": [DiffEntry]}` | Managed config drifted from AVM Agent definition and `--drift` was unset. UI: present `entries` to user, prompt for `keep`/`merge`/`discard`, re-issue with `--drift=<choice>`. |
+| `DRIFT_DETECTED` | `run` | `{"agent": string, "runtime": string, "entries": [DiffEntry], "suggested_command": string}` | Managed config drifted from AVM Agent definition and `--drift` was unset. UI: present `entries` to user, prompt for `keep`/`merge`/`discard`, re-issue with `--drift=<choice>`, or persist a choice with `avm defaults set drift ...`. |
 | `PACKAGE_NOT_FOUND` | reserved for future installed-package registry | `{"name": string}` | Named installed package does not exist. |
 | `PACKAGE_INVALID_MANIFEST` | `package install`/`inspect` | `{"file": string}` or `{"path": string}` | Manifest could not be parsed or required fields are missing. |
 | `PACKAGE_CHECKSUM_MISMATCH` | reserved | `{"file": string, "want": string, "got": string}` | Capability blob checksum did not match manifest. |
 | `CAPABILITY_NOT_FOUND` | `package export`, `capability import` | `{"id": string}` for export; `{"runtime": string, "kind": string, "name": string}` for import | The referenced capability ID / (runtime,kind,name) is unknown. |
 | `CAPABILITY_CONFLICT` | `capability import` | `{"kind": string, "name": string, "existing_id": string, "existing_checksum": string}` | A different-content capability with the same `(kind,name)` already lives in capstore. UI: present existing record and prompt for `--on-conflict skip|overwrite`. Same `(kind,name)` across multiple discovery sources is also reflected by the `Conflict: true` flag on `Discover` results. |
-| `MISSING_INPUT` | many; common for missing `--name`, `--runtime`, `--yes`, `--shell` | `{"field": string, "hint": string}` | A required input was absent. UI: surface `hint` and re-issue with the field set. `agent create`/`edit` raise this with `field="runtime"` when an Agent would have zero runtime preferences. |
+| `MISSING_INPUT` | many; common for missing `--name`, profile, `--runtime`, `--yes`, `--shell` | `{"field": string, "hint": string, "suggested_command"?: string}` | A required input was absent. UI: surface `hint` and re-issue with the field set. `agent create`/`edit` raise this with `field="runtime"` when an Agent would have zero runtime preferences. |
 | `VALIDATION` | several; e.g. unknown `--on-conflict` value | varies | Generic validation failure not fitting a narrower code. |
 | `IO_FAILURE` | many | varies | Underlying filesystem / zip / network IO failed. |
 | `INTERNAL_ERROR` | catch-all | varies | An error the CLI/service does not recognise; treat as bug. |
@@ -154,18 +162,39 @@ avm agent show alpha --json                                           # read cur
 avm agent delete alpha --yes                                          # --yes is required (no implicit confirm)
 ```
 
+### Daily profile defaults
+
+```
+avm list --json                                  # []ProfileListItem
+avm use mbti --runtime claude-code --drift discard --json
+  → UseResult { active_profile, scope, resolution, next }
+avm defaults --json                              # PreferencesView
+avm defaults set runtime claude-code --profile mbti
+avm defaults unset drift --profile mbti
+avm defaults explain --json                      # ResolutionExplanation
+```
+
+Preferences live under `$AVM_HOME/preferences.yaml`. Project-scoped
+preferences are keyed by canonical project path inside that same file;
+the CLI does not write AVM state into the current project directory.
+
 ### Run flow (UI two-step)
 
 ```
 # Step 1: ask Preview
-avm run <agent> --preview --json
+avm run [profile] --preview --json
   → success: render plan
   → AGENT_NOT_FOUND / RUNTIME_AMBIGUOUS / DRIFT_DETECTED → prompt + re-issue
 
 # Step 2: launch
-avm run <agent> --runtime <r> --drift keep
+avm run [profile] --runtime <r> --drift keep
   → stdout (JSON mode): RunResult; exit code = runtime exit
 ```
+
+If `profile`, `--runtime`, or `--drift` are omitted, `avm run` resolves
+them from preferences and Agent runtime metadata. `RunPreview` includes
+an optional `resolution` object so callers can show where each value
+came from.
 
 ### Package install flow
 
