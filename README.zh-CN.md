@@ -40,7 +40,7 @@ AVM 由两个互相配套的二进制组成：
 
 ![AVM 架构图](assets/architecture.png)
 
-详细的层 / 包对应关系见
+当前权威架构文档见
 [`docs/engineering/architecture-overview.md`](docs/engineering/architecture-overview.md)。
 
 ## 安装

@@ -2,14 +2,14 @@
 
 ## Project Structure & Module Organization
 
-Agent VM is a Go CLI project. `cmd/avm/main.go` is the only composition root: it wires concrete infra + runtime drivers into a `service.Container` and hands the CLI a single `Deps`. Shared packages under `internal/` follow the four-layer split documented in `docs/rewrite-architecture-proposal.md`:
+Agent VM is a Go CLI project. `cmd/avm/main.go` is the only composition root: it wires concrete infra + runtime drivers into a `service.Container` and hands the CLI a single `Deps`. Shared packages under `internal/` follow the four-layer split documented in `docs/engineering/architecture-overview.md`:
 
 - `internal/app/{model,service}` — AVM-stable product model and use-case orchestration (AgentService, RunService, PackageService, CapabilityService, DiagnosticsService).
 - `internal/runtime/{driver,registry,types}` plus `internal/runtime/{codex,claudecode,opencode}` — RuntimeDriver per runtime, owning facts/adapter/boundary/launcher.
-- `internal/infra/{home,agentstore,capstore,packageio,runlog,process,managedfile,fsutil}` — filesystem and process side effects.
-- `internal/presentation/{cli,render}` — cobra commands, huh-powered interactive flows, and rendering helpers.
+- `internal/infra/{home,agentstore,capstore,packageio,runlog,process,managedfile,profileskills,fsutil}` — filesystem and process side effects.
+- `internal/presentation/{cli,render}` — cobra commands, non-interactive CLI plumbing, and rendering helpers.
 
-Long-form documentation lives in `docs/`, with engineering details in `docs/engineering/`. The CLI/UI contract is in `docs/api/cli-protocol.md`. `docs/legacy-architecture.md` is historical and not maintained. Visual README assets are in `assets/`; developer scripts are in `scripts/`. Tests construct their own fixtures with `t.TempDir()` and inline payloads — there is no shared `fixtures/` or `testdata/` directory.
+Long-form documentation lives in `docs/`, with engineering details in `docs/engineering/`. The CLI/UI contract is in `docs/api/cli-protocol.md`. Visual README assets are in `assets/`; developer scripts are in `scripts/`. Tests construct their own fixtures with `t.TempDir()` and inline payloads — there is no shared `fixtures/` or `testdata/` directory.
 
 ## Build, Test, and Development Commands
 

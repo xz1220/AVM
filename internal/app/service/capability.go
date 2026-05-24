@@ -21,7 +21,7 @@ import (
 type CapabilityService interface {
 	Discover(ctx context.Context, req model.DiscoverRequest) ([]model.CapabilityCandidate, error)
 	// Import copies one runtime-global capability into the AVM
-	// capability store. See PRD §4.2 / docs/rewrite-architecture-proposal §7.
+	// capability store. See PRD §4.2 and the architecture capability flow.
 	Import(ctx context.Context, req model.ImportCapabilityRequest) (*model.ImportCapabilityResult, error)
 	// Bootstrap imports every runtime-global capability the named
 	// runtime currently exposes. Single failures land in

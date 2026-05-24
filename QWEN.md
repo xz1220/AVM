@@ -20,7 +20,7 @@ AVM (`avm`) is a **local config manager for AI coding agents** written in Go 1.2
 
 ## Architecture
 
-The codebase follows a four-layer split (documented in `docs/rewrite-architecture-proposal.md`):
+The codebase follows a four-layer split (documented in `docs/engineering/architecture-overview.md`):
 
 ```
 cmd/avm/main.go                    ← composition root (tiny)
@@ -33,9 +33,9 @@ cmd/avm/main.go                    ← composition root (tiny)
 │   ├── claudecode/                ← Claude Code driver
 │   └── opencode/                  ← OpenCode driver
 ├── internal/infra/                ← filesystem + process side effects
-│   ├── home/ agentstore/ capstore/ packageio/ runlog/ managedfile/ process/ fsutil/
+│   ├── home/ agentstore/ capstore/ packageio/ runlog/ managedfile/ process/ profileskills/ fsutil/
 └── internal/presentation/         ← CLI commands + rendering
-    ├── cli/                       ← cobra commands, huh-powered flows
+    ├── cli/                       ← cobra commands, non-interactive CLI plumbing
     └── render/                    ← rendering helpers
 ```
 
@@ -111,8 +111,7 @@ Full JSON schema derives from Go struct tags in `internal/app/model/`.
 - `docs/api/cli-protocol.md` — stable CLI contract (error codes, JSON shapes, exit codes)
 - `docs/engineering/` — detailed engineering documentation
 - `docs/product/` — product specification
-- `docs/rewrite-architecture-proposal.md` — current architecture proposal
-- `docs/legacy-architecture.md` — historical, not maintained
+- `docs/engineering/architecture-overview.md` — current architecture source of truth
 
 ## Key Files
 

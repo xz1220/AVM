@@ -44,7 +44,7 @@ AVM ships as two binaries that pair together:
 
 ![AVM architecture diagram](assets/architecture.png)
 
-The detailed mapping between this picture and the source tree lives in
+The current architecture source of truth lives in
 [`docs/engineering/architecture-overview.md`](docs/engineering/architecture-overview.md).
 
 ## Install

@@ -35,18 +35,18 @@ CI gate (`.github/workflows/ci.yml`): `go build ./...`, `go vet ./...`, `gofmt -
 
 ## Architecture — the four layers
 
-Inside `internal/`, dependency direction is strictly top-to-bottom. Reverse imports are forbidden; sibling crossings (runtime ↔ infra, infra ↔ infra) are also forbidden.
+Inside `internal/`, product flow is top-to-bottom. Reverse imports into presentation or application services are forbidden.
 
 ```
 internal/presentation/{cli,render}          ← cobra commands, rendering. Only sees service.Container + model.
 internal/app/{model,service}                ← stable product model + use-case services (Agent/Run/Package/Capability/Diagnostics/System).
 internal/runtime/{driver,registry,types}    ← Driver interface + per-runtime drivers (codex, claudecode, opencode).
-internal/infra/*                            ← side effects (agentstore, capstore, managedfile, process, runlog, packageio, home, fsutil).
+internal/infra/*                            ← side effects (agentstore, capstore, managedfile, process, runlog, packageio, profileskills, home, fsutil).
 ```
 
 `cmd/avm/main.go` is the **only** composition root: it builds the registry, instantiates each infra component, assembles a `service.Container`, and hands the CLI a `cli.Deps`. No package below it imports anything above it. When adding a new service or driver, wire it here — don't reach across layers.
 
-The detailed map is in [`docs/engineering/architecture-overview.md`](docs/engineering/architecture-overview.md). The proposal-level "why" is in [`docs/rewrite-architecture-proposal.md`](docs/rewrite-architecture-proposal.md). `docs/legacy-architecture.md` is historical — ignore it.
+The current architecture source of truth is [`docs/engineering/architecture-overview.md`](docs/engineering/architecture-overview.md).
 
 ## Runtime driver contract
 
