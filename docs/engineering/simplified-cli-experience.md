@@ -73,6 +73,34 @@ avm run mbti
 avm run mbti --runtime claude-code --drift discard
 ```
 
+## 验证记录：Codex 原生入口
+
+2026-05-24 本机验证了一个重要产品事实：Codex 不一定只能由 `avm run`
+代启动。只要启动进程时把 `CODEX_HOME` 和隔离后的 `HOME` 指向同一个
+profile boundary，并把 `--cd` 指到 AVM 管理的 workspace，Codex 自己的
+交互入口也能进入指定 profile。
+
+验证形态：
+
+```sh
+CODEX_HOME=$AVM_HOME/boundaries/mbti/codex \
+HOME=$AVM_HOME/boundaries/mbti/codex \
+codex --cd $AVM_HOME/boundaries/mbti/codex/workspace
+```
+
+这让 AVM 更接近 `gvm` 心智模型：用户可以先选择 active profile，然后继续
+使用 Codex 原生命令或页面，而不是每次都显式经过一条 AVM 启动命令。后续
+设计需要把这个能力产品化为可逆的 shell/launcher integration，而不是让用户
+手动改全局 shell 配置。
+
+仍需解决的问题：
+
+- active profile 切换后，Codex 原生命令如何自动拿到新的 boundary。
+- 如何避免全局改写 `HOME`，只在 Codex 子进程内注入隔离环境。
+- `codex`、`codex exec`、Codex app/server 等不同入口是否都应被同一套
+  launcher 规则覆盖。
+- auth、memory、history、plugin/cache 在 profile boundary 内的迁移和诊断。
+
 ## 命令分层
 
 ### 日常命令

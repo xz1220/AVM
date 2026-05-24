@@ -86,6 +86,12 @@ requirement (代码内置最小约束)
 **对 AVM 的含义**：
 - AVM 想写的 managed config 最自然放在用户层（`${CODEX_HOME}/config.toml`）或项目层（`.codex/config.toml`）。
 - PRD 要的 per-(Agent, runtime) 私有 boundary，直接做法就是给每个 Agent 一个独立 `CODEX_HOME`，env var 支持，AVM 在 `avm run` 时注入。
+- 2026-05-24 本机验证：在 shell wrapper 中把 `CODEX_HOME` 和 `HOME` 都指向
+  `$AVM_HOME/boundaries/mbti/codex`，并给 Codex 传
+  `--cd $AVM_HOME/boundaries/mbti/codex/workspace`，Codex CLI 可以正常启动。
+  这说明 profile boundary 不只适用于 `avm run` 子进程，也可以成为 Codex
+  原生命令或交互页面的启动环境。目标设计应由 AVM-owned launcher 注入这些
+  env/flag，不应要求用户全局改写 `HOME`。
 
 ---
 
