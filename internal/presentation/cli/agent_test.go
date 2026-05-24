@@ -27,6 +27,7 @@ func newTestDeps(agents *fakeAgents, pkgs *fakePackages, runner *fakeRunner, cap
 	if diag == nil {
 		diag = &fakeDiagnostics{}
 	}
+	preferences := &fakePreferences{}
 	// Build a real SystemService so init/uninstall/shell tests exercise
 	// the actual service path. The Layout honors $AVM_HOME via
 	// home.DefaultLayout, which tests typically t.Setenv before calling
@@ -36,6 +37,7 @@ func newTestDeps(agents *fakeAgents, pkgs *fakePackages, runner *fakeRunner, cap
 	return Deps{Services: service.Container{
 		Agents:       agents,
 		Run:          runner,
+		Preferences:  preferences,
 		Packages:     pkgs,
 		Capabilities: caps,
 		Diagnostics:  diag,

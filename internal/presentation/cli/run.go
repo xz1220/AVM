@@ -15,29 +15,39 @@ func newRunCmd(deps Deps) *cobra.Command {
 		drift   string
 	)
 	cmd := &cobra.Command{
-		Use:   "run <agent>",
+		Use:   "run [profile]",
 		Short: "Run an Agent through a runtime (PRD §4.4)",
 		Long: `Run an Agent on a runtime.
 
-Pass --runtime when the Agent has multiple runtimes configured (the service
-returns RUNTIME_AMBIGUOUS otherwise).
+When profile is omitted, AVM uses the active profile selected by avm use.
+Pass --runtime to override sticky runtime defaults.
 Pass --drift {keep|merge|discard} to acknowledge drift between AVM Agent
 definition and existing managed config (the service returns DRIFT_DETECTED
 when drift exists and --drift is unset).
 Pass --preview to render the plan without launching.`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.RangeArgs(0, 1),
 		RunE: func(c *cobra.Command, args []string) error {
-			req := model.RunRequest{
-				Agent:       args[0],
+			var profile string
+			if len(args) > 0 {
+				profile = args[0]
+			}
+			resolved, err := deps.Services.Preferences.ResolveRun(c.Context(), model.RunIntent{
+				Agent:       profile,
 				Runtime:     runtime,
 				DriftPolicy: model.DriftPolicy(drift),
+				ProjectPath: currentWorkingDir(),
+			})
+			if err != nil {
+				return err
 			}
+			req := resolved.Request
 			g := globalFlags(c)
 
 			pv, err := deps.Services.Run.Preview(c.Context(), req)
 			if err != nil {
 				return err
 			}
+			pv.Resolution = &resolved.Resolution
 			if preview {
 				if g.JSON {
 					return jsonWrite(c.OutOrStdout(), pv)
@@ -49,6 +59,7 @@ Pass --preview to render the plan without launching.`,
 			if err != nil {
 				return err
 			}
+			res.Preview.Resolution = &resolved.Resolution
 			if g.JSON {
 				if err := jsonWrite(c.OutOrStdout(), res); err != nil {
 					return err

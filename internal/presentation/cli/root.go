@@ -70,6 +70,9 @@ func NewRoot(deps Deps) *cobra.Command {
 	root.PersistentFlags().Bool(flagJSON, false, "render results and errors as JSON for programmatic consumers")
 
 	root.AddCommand(newAgentCmd(deps))
+	root.AddCommand(newListCmd(deps))
+	root.AddCommand(newUseCmd(deps))
+	root.AddCommand(newDefaultsCmd(deps))
 	root.AddCommand(newRunCmd(deps))
 	root.AddCommand(newPackageCmd(deps))
 	root.AddCommand(newCapabilityCmd(deps))

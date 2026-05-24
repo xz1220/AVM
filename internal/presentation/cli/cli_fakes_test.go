@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 
 	"github.com/xz1220/agent-vm/internal/app/model"
 	"github.com/xz1220/agent-vm/internal/app/service"
@@ -197,6 +198,102 @@ func (f *fakeRunner) Run(ctx context.Context, req model.RunRequest) (*model.RunR
 	}
 	pv := &model.RunPreview{Agent: req.Agent, Runtime: req.Runtime}
 	return &model.RunResult{Preview: *pv}, nil
+}
+
+// fakePreferences is a test-only PreferenceService.
+type fakePreferences struct {
+	activeProfile string
+	resolveErr    error
+	lastIntent    model.RunIntent
+	lastUse       model.UseProfileRequest
+	lastSet       model.SetDefaultRequest
+	lastUnset     model.UnsetDefaultRequest
+	listResp      []model.ProfileListItem
+	viewResp      *model.PreferencesView
+}
+
+func (f *fakePreferences) Use(ctx context.Context, req model.UseProfileRequest) (*model.UseResult, error) {
+	f.lastUse = req
+	return &model.UseResult{
+		ActiveProfile: req.Profile,
+		Scope:         req.Scope,
+		Next:          "avm run",
+		Resolution: &model.RunResolution{
+			Profile: model.ResolvedValue{Value: req.Profile, Source: model.ResolutionSourceCLI},
+			Runtime: model.ResolvedValue{Value: req.Runtime, Source: model.ResolutionSourceCLI},
+			Drift:   model.ResolvedValue{Value: string(req.DriftPolicy), Source: model.ResolutionSourceCLI},
+		},
+	}, nil
+}
+
+func (f *fakePreferences) View(ctx context.Context, projectPath string) (*model.PreferencesView, error) {
+	if f.viewResp != nil {
+		return f.viewResp, nil
+	}
+	return &model.PreferencesView{ProjectPath: projectPath, Preferences: model.Preferences{Version: 1}}, nil
+}
+
+func (f *fakePreferences) SetDefault(ctx context.Context, req model.SetDefaultRequest) (*model.PreferencesView, error) {
+	f.lastSet = req
+	return f.View(ctx, req.ProjectPath)
+}
+
+func (f *fakePreferences) UnsetDefault(ctx context.Context, req model.UnsetDefaultRequest) (*model.PreferencesView, error) {
+	f.lastUnset = req
+	return f.View(ctx, req.ProjectPath)
+}
+
+func (f *fakePreferences) Explain(ctx context.Context, req model.ExplainDefaultsRequest) (*model.ResolutionExplanation, error) {
+	profile := req.Profile
+	if profile == "" {
+		profile = f.activeProfile
+	}
+	if profile == "" {
+		return &model.ResolutionExplanation{SuggestedCommand: "avm use <profile>"}, nil
+	}
+	return &model.ResolutionExplanation{
+		Intent: model.RunIntent{Agent: req.Profile, Runtime: req.Runtime, DriftPolicy: req.DriftPolicy, ProjectPath: req.ProjectPath},
+		Resolution: &model.RunResolution{
+			Profile: model.ResolvedValue{Value: profile, Source: model.ResolutionSourceUserPreference},
+			Runtime: model.ResolvedValue{Value: req.Runtime, Source: model.ResolutionSourceCLI},
+			Drift:   model.ResolvedValue{Value: string(req.DriftPolicy), Source: model.ResolutionSourceCLI},
+		},
+	}, nil
+}
+
+func (f *fakePreferences) ResolveRun(ctx context.Context, intent model.RunIntent) (*model.ResolvedRunRequest, error) {
+	f.lastIntent = intent
+	if f.resolveErr != nil {
+		return nil, f.resolveErr
+	}
+	profile := intent.Agent
+	source := model.ResolutionSourceCLI
+	if profile == "" {
+		profile = f.activeProfile
+		source = model.ResolutionSourceUserPreference
+	}
+	if profile == "" {
+		return nil, errors.New("missing profile")
+	}
+	return &model.ResolvedRunRequest{
+		Request: model.RunRequest{
+			Agent:       profile,
+			Runtime:     intent.Runtime,
+			DriftPolicy: intent.DriftPolicy,
+		},
+		Resolution: model.RunResolution{
+			Profile: model.ResolvedValue{Value: profile, Source: source},
+			Runtime: model.ResolvedValue{Value: intent.Runtime, Source: model.ResolutionSourceCLI},
+			Drift:   model.ResolvedValue{Value: string(intent.DriftPolicy), Source: model.ResolutionSourceCLI},
+		},
+	}, nil
+}
+
+func (f *fakePreferences) ListProfiles(ctx context.Context, req model.ListProfilesRequest) ([]model.ProfileListItem, error) {
+	if f.listResp != nil {
+		return f.listResp, nil
+	}
+	return nil, nil
 }
 
 // fakePackages is a test-only PackageService.

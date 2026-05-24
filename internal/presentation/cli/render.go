@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -45,6 +46,128 @@ func RenderAgentList(w io.Writer, items []model.AgentSummary) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", it.Name, desc, runtimes)
 	}
 	return tw.Flush()
+}
+
+// RenderProfileList renders the daily profile list.
+func RenderProfileList(w io.Writer, items []model.ProfileListItem) error {
+	if len(items) == 0 {
+		return render.Linef(w, "(no profiles)")
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ACTIVE\tPROFILE\tRUNTIME\tSKILLS\tDRIFT")
+	for _, it := range items {
+		active := ""
+		if it.Active {
+			active = "*"
+		}
+		runtimeName := it.Runtime
+		if runtimeName == "" {
+			runtimeName = "--"
+		}
+		if it.RuntimeNeeded {
+			runtimeName = "runtime needed"
+		}
+		drift := string(it.DriftPolicy)
+		if drift == "" {
+			drift = "ask"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d skills\t%s\n", active, it.Name, runtimeName, it.SkillCount, drift)
+	}
+	return tw.Flush()
+}
+
+// RenderUseResult renders `avm use`.
+func RenderUseResult(w io.Writer, res *model.UseResult) error {
+	if res == nil {
+		return render.Linef(w, "(no preference change)")
+	}
+	fmt.Fprintf(w, "Active profile: %s\n", res.ActiveProfile)
+	fmt.Fprintf(w, "Scope:          %s\n", res.Scope)
+	if res.ProjectPath != "" && res.Scope == model.PreferenceScopeProject {
+		fmt.Fprintf(w, "Project:        %s\n", res.ProjectPath)
+	}
+	if res.Resolution != nil {
+		fmt.Fprintf(w, "Runtime:        %s\n", resolutionLabel(res.Resolution.Runtime))
+		fmt.Fprintf(w, "Drift:          %s\n", driftResolutionLabel(res.Resolution.Drift))
+	}
+	if res.SuggestedCommand != "" {
+		fmt.Fprintf(w, "Next choice:    %s\n", res.SuggestedCommand)
+	}
+	if res.Next != "" {
+		fmt.Fprintf(w, "\nNext: %s\n", res.Next)
+	}
+	return nil
+}
+
+// RenderPreferencesView renders `avm defaults`.
+func RenderPreferencesView(w io.Writer, view *model.PreferencesView) error {
+	if view == nil {
+		return render.Linef(w, "(no preferences)")
+	}
+	prefs := view.Preferences
+	if view.Path != "" {
+		fmt.Fprintf(w, "Path:           %s\n", view.Path)
+	}
+	fmt.Fprintf(w, "Active profile: %s\n", dash(prefs.ActiveProfile))
+	fmt.Fprintf(w, "Default runtime:%s\n", paddedDefault(prefs.DefaultRuntime))
+	fmt.Fprintf(w, "Default drift:  %s\n", driftText(prefs.DefaultDrift))
+	if len(prefs.Profiles) > 0 {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "Profile defaults:")
+		keys := make([]string, 0, len(prefs.Profiles))
+		for name := range prefs.Profiles {
+			keys = append(keys, name)
+		}
+		sort.Strings(keys)
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "  PROFILE\tRUNTIME\tDRIFT")
+		for _, name := range keys {
+			pp := prefs.Profiles[name]
+			fmt.Fprintf(tw, "  %s\t%s\t%s\n", name, dash(pp.Runtime), driftText(pp.Drift))
+		}
+		tw.Flush()
+	}
+	if view.ProjectPath != "" {
+		if project, ok := prefs.Projects[view.ProjectPath]; ok {
+			fmt.Fprintln(w)
+			fmt.Fprintf(w, "Project:        %s\n", view.ProjectPath)
+			fmt.Fprintf(w, "Active profile: %s\n", dash(project.ActiveProfile))
+			fmt.Fprintf(w, "Default runtime:%s\n", paddedDefault(project.DefaultRuntime))
+			fmt.Fprintf(w, "Default drift:  %s\n", driftText(project.DefaultDrift))
+			if len(project.Profiles) > 0 {
+				fmt.Fprintln(w, "Project profile defaults:")
+				keys := make([]string, 0, len(project.Profiles))
+				for name := range project.Profiles {
+					keys = append(keys, name)
+				}
+				sort.Strings(keys)
+				tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+				fmt.Fprintln(tw, "  PROFILE\tRUNTIME\tDRIFT")
+				for _, name := range keys {
+					pp := project.Profiles[name]
+					fmt.Fprintf(tw, "  %s\t%s\t%s\n", name, dash(pp.Runtime), driftText(pp.Drift))
+				}
+				tw.Flush()
+			}
+		}
+	}
+	return nil
+}
+
+// RenderResolutionExplanation renders `avm defaults explain`.
+func RenderResolutionExplanation(w io.Writer, ex *model.ResolutionExplanation) error {
+	if ex == nil {
+		return render.Linef(w, "(no explanation)")
+	}
+	if ex.Resolution != nil {
+		fmt.Fprintf(w, "Profile: %s\n", resolutionLabel(ex.Resolution.Profile))
+		fmt.Fprintf(w, "Runtime: %s\n", resolutionLabel(ex.Resolution.Runtime))
+		fmt.Fprintf(w, "Drift:   %s\n", driftResolutionLabel(ex.Resolution.Drift))
+	}
+	if ex.SuggestedCommand != "" {
+		fmt.Fprintf(w, "Next:    %s\n", ex.SuggestedCommand)
+	}
+	return nil
 }
 
 // RenderAgentDetail renders the human-readable show view.
@@ -145,13 +268,53 @@ func oneLine(s string) string {
 	return s
 }
 
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func paddedDefault(s string) string {
+	if s == "" {
+		return " -"
+	}
+	return " " + s
+}
+
+func driftText(policy model.DriftPolicy) string {
+	if policy == "" {
+		return "ask"
+	}
+	return string(policy)
+}
+
+func driftResolutionLabel(v model.ResolvedValue) string {
+	value := v.Value
+	if value == "" {
+		value = "ask"
+	}
+	return fmt.Sprintf("%s (from %s)", value, v.Source)
+}
+
 // RenderRunPreview renders preview as a human-readable block.
 func RenderRunPreview(w io.Writer, p *model.RunPreview) error {
 	if p == nil {
 		return render.Linef(w, "(no preview)")
 	}
-	fmt.Fprintf(w, "Agent:    %s\n", p.Agent)
-	fmt.Fprintf(w, "Runtime:  %s\n", p.Runtime)
+	fmt.Fprintf(w, "Agent:    %s", p.Agent)
+	if p.Resolution != nil {
+		fmt.Fprintf(w, " (from %s)", p.Resolution.Profile.Source)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "Runtime:  %s", p.Runtime)
+	if p.Resolution != nil {
+		fmt.Fprintf(w, " (from %s)", p.Resolution.Runtime.Source)
+	}
+	fmt.Fprintln(w)
+	if p.Resolution != nil && p.Resolution.Drift.Source != "" {
+		fmt.Fprintf(w, "Drift:    %s\n", driftResolutionLabel(p.Resolution.Drift))
+	}
 	if p.Boundary.StateDir != "" {
 		fmt.Fprintf(w, "Boundary: %s\n", p.Boundary.StateDir)
 	}
