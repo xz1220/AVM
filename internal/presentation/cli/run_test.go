@@ -20,8 +20,9 @@ func TestRun_PreviewOnly(t *testing.T) {
 	if !strings.Contains(out, "Agent:") || !strings.Contains(out, "alpha") || !strings.Contains(out, "/tmp/x") {
 		t.Fatalf("unexpected preview output: %q", out)
 	}
-	if runner.previewCalls != 1 || runner.runCalls != 0 {
-		t.Fatalf("calls: preview=%d run=%d", runner.previewCalls, runner.runCalls)
+	if runner.previewIntentCalls != 1 || runner.executeIntentCalls != 0 || runner.previewCalls != 0 || runner.runCalls != 0 {
+		t.Fatalf("calls: previewIntent=%d executeIntent=%d preview=%d run=%d",
+			runner.previewIntentCalls, runner.executeIntentCalls, runner.previewCalls, runner.runCalls)
 	}
 	if runner.preview.Resolution == nil || runner.preview.Resolution.Profile.Value != "alpha" {
 		t.Fatalf("preview resolution not attached: %+v", runner.preview.Resolution)
@@ -41,8 +42,9 @@ func TestRun_Run(t *testing.T) {
 	if !strings.Contains(out, "Exit:    0") {
 		t.Fatalf("expected exit line in output, got: %q", out)
 	}
-	if runner.previewCalls != 0 || runner.runCalls != 1 {
-		t.Fatalf("calls: preview=%d run=%d", runner.previewCalls, runner.runCalls)
+	if runner.previewIntentCalls != 0 || runner.executeIntentCalls != 1 || runner.previewCalls != 0 || runner.runCalls != 0 {
+		t.Fatalf("calls: previewIntent=%d executeIntent=%d preview=%d run=%d",
+			runner.previewIntentCalls, runner.executeIntentCalls, runner.previewCalls, runner.runCalls)
 	}
 	if runner.result.Preview.Resolution == nil || runner.result.Preview.Resolution.Profile.Value != "alpha" {
 		t.Fatalf("run preview resolution not attached: %+v", runner.result.Preview.Resolution)
@@ -66,8 +68,9 @@ func TestRun_ExitCodePropagates(t *testing.T) {
 	if ec.ExitCode() != 2 {
 		t.Fatalf("expected exit code 2, got %d", ec.ExitCode())
 	}
-	if runner.previewCalls != 0 || runner.runCalls != 1 {
-		t.Fatalf("calls: preview=%d run=%d", runner.previewCalls, runner.runCalls)
+	if runner.previewIntentCalls != 0 || runner.executeIntentCalls != 1 || runner.previewCalls != 0 || runner.runCalls != 0 {
+		t.Fatalf("calls: previewIntent=%d executeIntent=%d preview=%d run=%d",
+			runner.previewIntentCalls, runner.executeIntentCalls, runner.previewCalls, runner.runCalls)
 	}
 }
 
@@ -83,7 +86,8 @@ func TestRun_MultiRuntime_NonInteractiveFails(t *testing.T) {
 	if !strings.Contains(err.Error(), "multiple runtimes") {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if runner.previewCalls != 0 || runner.runCalls != 1 {
-		t.Fatalf("calls: preview=%d run=%d", runner.previewCalls, runner.runCalls)
+	if runner.previewIntentCalls != 0 || runner.executeIntentCalls != 1 || runner.previewCalls != 0 || runner.runCalls != 0 {
+		t.Fatalf("calls: previewIntent=%d executeIntent=%d preview=%d run=%d",
+			runner.previewIntentCalls, runner.executeIntentCalls, runner.previewCalls, runner.runCalls)
 	}
 }

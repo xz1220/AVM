@@ -88,13 +88,15 @@ func buildDeps() (cli.Deps, error) {
 	writer := managedfile.New()
 	proc := process.New()
 	prefs := prefstore.New(layout.PreferencesPath())
+	preferences := service.NewPreferences(agents, registry, prefs)
 	runner := service.NewRunner(agents, registry, writer, proc, log, boundarymigrate.Migrator{})
+	runner.Resolver = preferences
 	runner.SkillSync = service.ProfileSkillSyncer{Runtimes: registry}
 
 	container := service.Container{
 		Agents:       service.NewAgents(agents, registry, caps),
 		Run:          runner,
-		Preferences:  service.NewPreferences(agents, registry, prefs),
+		Preferences:  preferences,
 		Packages:     service.NewPackages(agents, caps, pkgs),
 		Capabilities: service.NewCapabilities(caps, registry),
 		Diagnostics:  service.NewDiagnostics(agents, registry, log),

@@ -65,11 +65,11 @@ func TestRunWithoutProfileUsesResolvedPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if prefs.lastIntent.Agent != "" || prefs.lastIntent.Runtime != "claude-code" {
-		t.Fatalf("unexpected run intent: %+v", prefs.lastIntent)
+	if prefs.lastIntent.Agent != "" || prefs.lastIntent.Runtime != "" {
+		t.Fatalf("presentation should not resolve run intent: %+v", prefs.lastIntent)
 	}
-	if runner.lastReq.Agent != "mbti" || runner.lastReq.Runtime != "claude-code" {
-		t.Fatalf("unexpected run request: %+v", runner.lastReq)
+	if runner.lastIntent.Agent != "" || runner.lastIntent.Runtime != "claude-code" {
+		t.Fatalf("unexpected run intent: %+v", runner.lastIntent)
 	}
 	if !strings.Contains(out, "Agent:") || !strings.Contains(out, "from user_preferences") {
 		t.Fatalf("unexpected output: %q", out)

@@ -80,6 +80,19 @@ func (f *fakeSkillSync) Sync(ctx context.Context, agent *model.Agent) ([]model.W
 	return f.warnings, f.err
 }
 
+type fakeRunResolver struct {
+	resolved *model.ResolvedRunRequest
+	err      error
+	calls    int
+	intent   model.RunIntent
+}
+
+func (f *fakeRunResolver) ResolveRun(ctx context.Context, intent model.RunIntent) (*model.ResolvedRunRequest, error) {
+	f.calls++
+	f.intent = intent
+	return f.resolved, f.err
+}
+
 func defaultPlan() *runtime.Plan {
 	return &runtime.Plan{
 		Files: []runtime.ManagedFile{
@@ -99,6 +112,106 @@ func mkAgentInRepo(t *testing.T, repo agentstore.Repository, name string, runtim
 	}
 	if err := repo.Save(a); err != nil {
 		t.Fatalf("save agent: %v", err)
+	}
+}
+
+func TestRunner_PreviewIntentResolvesAndAttachesResolution(t *testing.T) {
+	repo := agentstore.New(t.TempDir())
+	mkAgentInRepo(t, repo, "resolved-alpha", []model.RuntimePref{{Runtime: "fake"}})
+	driver := &fakeDriver{
+		name: "fake",
+		plan: defaultPlan(),
+		bnd:  runtime.Boundary{StateDir: "/tmp/avm-state"},
+	}
+	resolver := &fakeRunResolver{resolved: &model.ResolvedRunRequest{
+		Request: model.RunRequest{
+			Agent:       "resolved-alpha",
+			Runtime:     "fake",
+			DriftPolicy: model.DriftKeep,
+			ProjectPath: "/resolved/project",
+		},
+		Resolution: model.RunResolution{
+			Profile: model.ResolvedValue{Value: "resolved-alpha", Source: model.ResolutionSourceUserPreference},
+			Runtime: model.ResolvedValue{Value: "fake", Source: model.ResolutionSourceCLI},
+			Drift:   model.ResolvedValue{Value: "keep", Source: model.ResolutionSourceCLI},
+		},
+	}}
+	r := NewRunner(repo, registryWith(t, driver), &fakeWriter{}, &fakeProcess{}, &fakeLog{}, nil)
+	r.Resolver = resolver
+
+	intent := model.RunIntent{Agent: "alpha", Runtime: "ignored", DriftPolicy: model.DriftDiscard, ProjectPath: "/intent/project"}
+	preview, err := r.PreviewIntent(context.Background(), intent)
+	if err != nil {
+		t.Fatalf("PreviewIntent: %v", err)
+	}
+	if resolver.calls != 1 || resolver.intent != intent {
+		t.Fatalf("resolver calls=%d intent=%+v", resolver.calls, resolver.intent)
+	}
+	if preview.Agent != "resolved-alpha" || preview.Runtime != "fake" {
+		t.Fatalf("preview used wrong request: %+v", preview)
+	}
+	if preview.Resolution == nil || preview.Resolution.Profile.Source != model.ResolutionSourceUserPreference {
+		t.Fatalf("resolution not attached: %+v", preview.Resolution)
+	}
+}
+
+func TestRunner_ExecuteIntentResolvesAndAttachesResolution(t *testing.T) {
+	repo := agentstore.New(t.TempDir())
+	mkAgentInRepo(t, repo, "resolved-alpha", []model.RuntimePref{{Runtime: "fake"}})
+	driver := &fakeDriver{
+		name:   "fake",
+		plan:   &runtime.Plan{},
+		bnd:    runtime.Boundary{StateDir: "/tmp/avm-state"},
+		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
+	}
+	resolver := &fakeRunResolver{resolved: &model.ResolvedRunRequest{
+		Request: model.RunRequest{
+			Agent:       "resolved-alpha",
+			Runtime:     "fake",
+			DriftPolicy: model.DriftKeep,
+			ProjectPath: "/resolved/project",
+		},
+		Resolution: model.RunResolution{
+			Profile: model.ResolvedValue{Value: "resolved-alpha", Source: model.ResolutionSourceUserPreference},
+			Runtime: model.ResolvedValue{Value: "fake", Source: model.ResolutionSourceCLI},
+			Drift:   model.ResolvedValue{Value: "keep", Source: model.ResolutionSourceCLI},
+		},
+	}}
+	proc := &fakeProcess{}
+	r := NewRunner(repo, registryWith(t, driver), &fakeWriter{}, proc, &fakeLog{}, nil)
+	r.Resolver = resolver
+
+	intent := model.RunIntent{Agent: "alpha", Runtime: "ignored", DriftPolicy: model.DriftDiscard, ProjectPath: "/intent/project"}
+	result, err := r.ExecuteIntent(context.Background(), intent)
+	if err != nil {
+		t.Fatalf("ExecuteIntent: %v", err)
+	}
+	if resolver.calls != 1 || resolver.intent != intent {
+		t.Fatalf("resolver calls=%d intent=%+v", resolver.calls, resolver.intent)
+	}
+	if !proc.called {
+		t.Fatal("process not called")
+	}
+	if driver.launchOpts.ProjectDir != "/resolved/project" {
+		t.Fatalf("ProjectDir=%q want /resolved/project", driver.launchOpts.ProjectDir)
+	}
+	if result.Preview.Agent != "resolved-alpha" || result.Preview.Runtime != "fake" {
+		t.Fatalf("result used wrong request: %+v", result.Preview)
+	}
+	if result.Preview.Resolution == nil || result.Preview.Resolution.Drift.Value != "keep" {
+		t.Fatalf("resolution not attached: %+v", result.Preview.Resolution)
+	}
+}
+
+func TestRunner_IntentRequiresResolver(t *testing.T) {
+	r := NewRunner(agentstore.New(t.TempDir()), runtime.NewRegistry(), &fakeWriter{}, &fakeProcess{}, &fakeLog{}, nil)
+	_, err := r.PreviewIntent(context.Background(), model.RunIntent{Agent: "alpha"})
+	if err == nil {
+		t.Fatal("expected missing resolver error")
+	}
+	se := AsError(err)
+	if se == nil || se.Code != CodeInternal {
+		t.Fatalf("want CodeInternal, got %T %v", err, err)
 	}
 }
 

@@ -33,35 +33,29 @@ Pass --preview to render the plan without launching.`,
 			if len(args) > 0 {
 				profile = args[0]
 			}
-			resolved, err := deps.Services.Preferences.ResolveRun(c.Context(), model.RunIntent{
+			intent := model.RunIntent{
 				Agent:       profile,
 				Runtime:     runtime,
 				DriftPolicy: model.DriftPolicy(drift),
 				ProjectPath: currentWorkingDir(),
-			})
-			if err != nil {
-				return err
 			}
-			req := resolved.Request
 			g := globalFlags(c)
 
 			if preview {
-				pv, err := deps.Services.Run.Preview(c.Context(), req)
+				pv, err := deps.Services.Run.PreviewIntent(c.Context(), intent)
 				if err != nil {
 					return err
 				}
-				pv.Resolution = &resolved.Resolution
 				if g.JSON {
 					return jsonWrite(c.OutOrStdout(), pv)
 				}
 				return RenderRunPreview(c.OutOrStdout(), pv)
 			}
 
-			res, err := deps.Services.Run.Run(c.Context(), req)
+			res, err := deps.Services.Run.ExecuteIntent(c.Context(), intent)
 			if err != nil {
 				return err
 			}
-			res.Preview.Resolution = &resolved.Resolution
 			if g.JSON {
 				if err := jsonWrite(c.OutOrStdout(), res); err != nil {
 					return err

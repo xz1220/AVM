@@ -162,28 +162,55 @@ func (f *fakeAgents) Rename(ctx context.Context, oldName, newName string) (*mode
 
 // fakeRunner is a test-only RunService.
 type fakeRunner struct {
-	preview      *model.RunPreview
-	previewErr   error
-	previewErrs  []error // queue, popped per call (overrides previewErr)
-	previewIndex int
-	previewCalls int
-	result       *model.RunResult
-	runErr       error
-	runCalls     int
-	lastReq      model.RunRequest
+	preview            *model.RunPreview
+	previewErr         error
+	previewErrs        []error // queue, popped per call (overrides previewErr)
+	previewIndex       int
+	previewCalls       int
+	previewIntentCalls int
+	result             *model.RunResult
+	runErr             error
+	runCalls           int
+	executeIntentCalls int
+	lastReq            model.RunRequest
+	lastIntent         model.RunIntent
+}
+
+func (f *fakeRunner) PreviewIntent(ctx context.Context, intent model.RunIntent) (*model.RunPreview, error) {
+	f.lastIntent = intent
+	f.previewIntentCalls++
+	if err := f.nextPreviewErr(); err != nil {
+		return nil, err
+	}
+	preview := f.preview
+	if preview == nil {
+		preview = &model.RunPreview{Agent: intent.Agent, Runtime: intent.Runtime}
+	}
+	preview.Resolution = fakeRunResolution(intent, preview.Agent)
+	return preview, nil
+}
+
+func (f *fakeRunner) ExecuteIntent(ctx context.Context, intent model.RunIntent) (*model.RunResult, error) {
+	f.lastIntent = intent
+	f.executeIntentCalls++
+	if f.runErr != nil {
+		return nil, f.runErr
+	}
+	result := f.result
+	if result == nil {
+		result = &model.RunResult{
+			Preview: model.RunPreview{Agent: intent.Agent, Runtime: intent.Runtime},
+		}
+	}
+	result.Preview.Resolution = fakeRunResolution(intent, result.Preview.Agent)
+	return result, nil
 }
 
 func (f *fakeRunner) Preview(ctx context.Context, req model.RunRequest) (*model.RunPreview, error) {
 	f.lastReq = req
 	f.previewCalls++
-	if f.previewIndex < len(f.previewErrs) {
-		err := f.previewErrs[f.previewIndex]
-		f.previewIndex++
-		if err != nil {
-			return nil, err
-		}
-	} else if f.previewErr != nil {
-		return nil, f.previewErr
+	if err := f.nextPreviewErr(); err != nil {
+		return nil, err
 	}
 	if f.preview != nil {
 		return f.preview, nil
@@ -202,6 +229,29 @@ func (f *fakeRunner) Run(ctx context.Context, req model.RunRequest) (*model.RunR
 	}
 	pv := &model.RunPreview{Agent: req.Agent, Runtime: req.Runtime}
 	return &model.RunResult{Preview: *pv}, nil
+}
+
+func (f *fakeRunner) nextPreviewErr() error {
+	if f.previewIndex < len(f.previewErrs) {
+		err := f.previewErrs[f.previewIndex]
+		f.previewIndex++
+		return err
+	}
+	return f.previewErr
+}
+
+func fakeRunResolution(intent model.RunIntent, resolvedAgent string) *model.RunResolution {
+	profile := intent.Agent
+	source := model.ResolutionSourceCLI
+	if profile == "" {
+		profile = resolvedAgent
+		source = model.ResolutionSourceUserPreference
+	}
+	return &model.RunResolution{
+		Profile: model.ResolvedValue{Value: profile, Source: source},
+		Runtime: model.ResolvedValue{Value: intent.Runtime, Source: model.ResolutionSourceCLI},
+		Drift:   model.ResolvedValue{Value: string(intent.DriftPolicy), Source: model.ResolutionSourceCLI},
+	}
 }
 
 // fakePreferences is a test-only PreferenceService.

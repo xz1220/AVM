@@ -19,8 +19,14 @@ import (
 //	resolve runtime → render plan → drift check → write managed config
 //	→ spawn runtime → record run log → return result/preview.
 type RunService interface {
+	PreviewIntent(ctx context.Context, intent model.RunIntent) (*model.RunPreview, error)
+	ExecuteIntent(ctx context.Context, intent model.RunIntent) (*model.RunResult, error)
 	Preview(ctx context.Context, req model.RunRequest) (*model.RunPreview, error)
 	Run(ctx context.Context, req model.RunRequest) (*model.RunResult, error)
+}
+
+type RunResolver interface {
+	ResolveRun(ctx context.Context, intent model.RunIntent) (*model.ResolvedRunRequest, error)
 }
 
 type BoundaryMigrator interface {
@@ -35,6 +41,7 @@ type Runner struct {
 	Process          process.Runner
 	Log              runlog.Log
 	BoundaryMigrator BoundaryMigrator
+	Resolver         RunResolver
 	SkillSync        SkillSync
 }
 
@@ -47,6 +54,59 @@ func NewRunner(
 	migrator BoundaryMigrator,
 ) *Runner {
 	return &Runner{Repo: repo, Runtimes: registry, Writer: writer, Process: proc, Log: log, BoundaryMigrator: migrator}
+}
+
+func (s *Runner) resolveIntent(ctx context.Context, intent model.RunIntent) (*model.ResolvedRunRequest, error) {
+	if s.Resolver == nil {
+		return nil, NewError(CodeInternal,
+			"runner: missing run resolver",
+			map[string]any{"dependency": "run_resolver"})
+	}
+	resolved, err := s.Resolver.ResolveRun(ctx, intent)
+	if err != nil {
+		return nil, err
+	}
+	if resolved == nil {
+		return nil, NewError(CodeInternal,
+			"runner: run resolver returned nil",
+			map[string]any{"dependency": "run_resolver"})
+	}
+	return resolved, nil
+}
+
+// PreviewIntent resolves a raw run intent, delegates to Preview, and attaches
+// resolution metadata to the preview result.
+func (s *Runner) PreviewIntent(ctx context.Context, intent model.RunIntent) (*model.RunPreview, error) {
+	resolved, err := s.resolveIntent(ctx, intent)
+	if err != nil {
+		return nil, err
+	}
+	preview, err := s.Preview(ctx, resolved.Request)
+	if err != nil {
+		return nil, err
+	}
+	preview.Resolution = &resolved.Resolution
+	return preview, nil
+}
+
+// ExecuteIntent resolves a raw run intent, delegates to Run, and attaches
+// resolution metadata to the result preview.
+func (s *Runner) ExecuteIntent(ctx context.Context, intent model.RunIntent) (*model.RunResult, error) {
+	resolved, err := s.resolveIntent(ctx, intent)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.Run(ctx, resolved.Request)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		return nil, NewError(CodeInternal,
+			"runner: run returned nil result",
+			map[string]any{"operation": "run"})
+	}
+	result.Preview.Resolution = &resolved.Resolution
+	return result, nil
 }
 
 // resolveRuntime implements PRD §2.2: explicit override wins; single
