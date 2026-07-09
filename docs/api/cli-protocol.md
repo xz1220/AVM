@@ -130,7 +130,8 @@ Human mode prints `avm: <message>` to stderr instead.
 | `RUNTIME_MISSING` | `run` | `{"agent": string, "suggested_command": string}` | Agent has no runtimes configured at all and AVM cannot infer one. Caller can pass `--runtime` or persist one with `avm use`. |
 | `RUNTIME_BINARY_MISSING` | `run` (driver returned process error) | `{"runtime": string, "agent": string}` | Runtime binary not on PATH or failed to launch. |
 | `RUNTIME_PLAN_FAILURE` | `run`, `agent show` | `{"runtime": string, "agent": string}` | Driver's `Plan` or `LaunchSpec` returned an error. |
-| `DRIFT_DETECTED` | `run` | `{"agent": string, "runtime": string, "entries": [DiffEntry], "suggested_command": string}` | Managed config drifted from AVM Agent definition and `--drift` was unset. UI: present `entries` to user, prompt for `keep`/`merge`/`discard`, re-issue with `--drift=<choice>`, or persist a choice with `avm defaults set drift ...`. |
+| `DRIFT_DETECTED` | `run` | `{"agent": string, "runtime": string, "entries": [DiffEntry], "suggested_command": string}` | Managed config drifted from AVM Agent definition and `--drift` was unset. UI: present `entries` to user, prompt for `keep` or `discard`, re-issue with `--drift=<choice>`, or persist a choice with `avm defaults set drift ...`. |
+| `DRIFT_MERGE_UNSUPPORTED` | `run` | `{"agent": string, "runtime": string, "entries": [DiffEntry], "suggested_command": string}` | `--drift merge` was requested while drift exists, but merge-back into the Agent is not yet implemented. UI: prompt for `keep` or `discard` and re-issue with that policy. |
 | `PACKAGE_NOT_FOUND` | reserved for future installed-package registry | `{"name": string}` | Named installed package does not exist. |
 | `PACKAGE_INVALID_MANIFEST` | `package install`/`inspect` | `{"file": string}` or `{"path": string}` | Manifest could not be parsed or required fields are missing. |
 | `PACKAGE_CHECKSUM_MISMATCH` | reserved | `{"file": string, "want": string, "got": string}` | Capability blob checksum did not match manifest. |
@@ -144,7 +145,8 @@ Human mode prints `avm: <message>` to stderr instead.
 UI policy hints:
 - `AGENT_CONFLICT`: prompt rename / overwrite / cancel; re-issue with `--on-conflict`.
 - `RUNTIME_AMBIGUOUS`: select from `details.runtimes`.
-- `DRIFT_DETECTED`: present `details.entries` (each is `{path, field, reason}`), prompt for policy.
+- `DRIFT_DETECTED`: present `details.entries` (each is `{path, field, reason}`), prompt for `keep` or `discard`.
+- `DRIFT_MERGE_UNSUPPORTED`: tell the user merge is not yet implemented, then prompt for `keep` or `discard`.
 - `MISSING_INPUT`: surface `details.hint` to the user as guidance for missing input.
 - All other codes: render `code` + `message` to the user; no automatic retry.
 
@@ -183,18 +185,22 @@ the CLI does not write AVM state into the current project directory.
 ```
 # Step 1: ask Preview
 avm run [profile] --preview --json
-  → success: render plan
-  → AGENT_NOT_FOUND / RUNTIME_AMBIGUOUS / DRIFT_DETECTED → prompt + re-issue
+  → success: render plan, including any drift entries
 
 # Step 2: launch
 avm run [profile] --runtime <r> --drift keep
   → stdout (JSON mode): RunResult; exit code = runtime exit
+  → AGENT_NOT_FOUND / RUNTIME_AMBIGUOUS / DRIFT_DETECTED / DRIFT_MERGE_UNSUPPORTED
+    → prompt + re-issue
 ```
 
 If `profile`, `--runtime`, or `--drift` are omitted, `avm run` resolves
 them from preferences and Agent runtime metadata. `RunPreview` includes
 an optional `resolution` object so callers can show where each value
-came from.
+came from. When drift exists, `--drift keep` preserves user-updated
+managed files on disk for this run, while `--drift discard` reapplies
+all planned managed files. `--drift merge` currently fails with
+`DRIFT_MERGE_UNSUPPORTED`.
 
 ### Package install flow
 

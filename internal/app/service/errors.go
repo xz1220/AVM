@@ -68,12 +68,13 @@ const (
 	CodeAgentInvalidName = "AGENT_INVALID_NAME" // Name fails validation regex.
 
 	// Runtime resolution & launch.
-	CodeRuntimeNotFound      = "RUNTIME_NOT_FOUND"      // Named runtime not registered.
-	CodeRuntimeAmbiguous     = "RUNTIME_AMBIGUOUS"      // Agent has multiple runtimes; --runtime not given.
-	CodeRuntimeMissing       = "RUNTIME_MISSING"        // Agent has no configured runtimes at all.
-	CodeRuntimeBinaryMissing = "RUNTIME_BINARY_MISSING" // Driver reports binary not available.
-	CodeRuntimePlanFailure   = "RUNTIME_PLAN_FAILURE"   // Driver.Plan returned an error.
-	CodeDriftDetected        = "DRIFT_DETECTED"         // Managed config drift detected; --drift not given.
+	CodeRuntimeNotFound       = "RUNTIME_NOT_FOUND"       // Named runtime not registered.
+	CodeRuntimeAmbiguous      = "RUNTIME_AMBIGUOUS"       // Agent has multiple runtimes; --runtime not given.
+	CodeRuntimeMissing        = "RUNTIME_MISSING"         // Agent has no configured runtimes at all.
+	CodeRuntimeBinaryMissing  = "RUNTIME_BINARY_MISSING"  // Driver reports binary not available.
+	CodeRuntimePlanFailure    = "RUNTIME_PLAN_FAILURE"    // Driver.Plan returned an error.
+	CodeDriftDetected         = "DRIFT_DETECTED"          // Managed config drift detected; --drift not given.
+	CodeDriftMergeUnsupported = "DRIFT_MERGE_UNSUPPORTED" // --drift merge requested but merge-back is not implemented.
 
 	// Package install / export.
 	CodePackageNotFound        = "PACKAGE_NOT_FOUND"

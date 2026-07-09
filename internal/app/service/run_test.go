@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/xz1220/agent-vm/internal/app/model"
@@ -21,6 +22,7 @@ type fakeWriter struct {
 	dryRunResult []model.DiffEntry
 	dryRunErr    error
 	applyErr     error
+	appliedFiles []runtime.ManagedFile
 	applyCount   int
 	dryRunCount  int
 }
@@ -32,6 +34,7 @@ func (f *fakeWriter) DryRun(ctx context.Context, files []runtime.ManagedFile) ([
 
 func (f *fakeWriter) Apply(ctx context.Context, files []runtime.ManagedFile) ([]model.DiffEntry, error) {
 	f.applyCount++
+	f.appliedFiles = append([]runtime.ManagedFile(nil), files...)
 	return nil, f.applyErr
 }
 
@@ -308,8 +311,118 @@ func TestRunner_Run_DriftAskRejects(t *testing.T) {
 	}
 }
 
-// With DriftKeep explicitly set, Run proceeds and writes the run log.
-func TestRunner_Run_DriftKeepProceeds(t *testing.T) {
+func TestApplyDriftPolicy(t *testing.T) {
+	files := []runtime.ManagedFile{
+		{Path: "/managed/updated", Contents: []byte("updated")},
+		{Path: "/managed/created", Contents: []byte("created")},
+		{Path: "/managed/unchanged", Contents: []byte("unchanged")},
+	}
+	drift := []model.DiffEntry{
+		{Path: "/managed/updated", Reason: "updated"},
+		{Path: "/managed/created", Reason: "created"},
+	}
+
+	tests := []struct {
+		name      string
+		policy    model.DriftPolicy
+		wantPaths []string
+		wantCode  string
+	}{
+		{
+			name:      "discard applies every planned file",
+			policy:    model.DriftDiscard,
+			wantPaths: []string{"/managed/updated", "/managed/created", "/managed/unchanged"},
+		},
+		{
+			name:      "keep excludes only updated drift paths",
+			policy:    model.DriftKeep,
+			wantPaths: []string{"/managed/created", "/managed/unchanged"},
+		},
+		{
+			name:     "ask rejects detected drift",
+			policy:   model.DriftAsk,
+			wantCode: CodeDriftDetected,
+		},
+		{
+			name:     "merge rejects until implemented",
+			policy:   model.DriftMerge,
+			wantCode: CodeDriftMergeUnsupported,
+		},
+		{
+			name:     "unknown policy rejects",
+			policy:   model.DriftPolicy("bogus"),
+			wantCode: CodeValidation,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := applyDriftPolicy(files, drift, model.RunRequest{DriftPolicy: tt.policy}, "alpha", "fake")
+			if tt.wantCode != "" {
+				if err == nil {
+					t.Fatalf("expected %s error", tt.wantCode)
+				}
+				se := AsError(err)
+				if se == nil || se.Code != tt.wantCode {
+					t.Fatalf("want code %s, got %T %v", tt.wantCode, err, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("applyDriftPolicy: %v", err)
+			}
+			if gotPaths := managedFilePaths(got); !equalStrings(gotPaths, tt.wantPaths) {
+				t.Fatalf("paths=%+v want %+v", gotPaths, tt.wantPaths)
+			}
+		})
+	}
+}
+
+// With DriftKeep explicitly set, Run proceeds but does not overwrite files
+// whose existing managed contents were updated by the user.
+func TestRunner_Run_DriftKeepSkipsUpdatedFiles(t *testing.T) {
+	repo := agentstore.New(t.TempDir())
+	mkAgentInRepo(t, repo, "alpha", []model.RuntimePref{{Runtime: "fake"}})
+	driver := &fakeDriver{
+		name: "fake",
+		plan: &runtime.Plan{
+			Files: []runtime.ManagedFile{
+				{Path: "/tmp/avm-test/updated", Contents: []byte("updated")},
+				{Path: "/tmp/avm-test/created", Contents: []byte("created")},
+				{Path: "/tmp/avm-test/unchanged", Contents: []byte("unchanged")},
+			},
+		},
+		bnd:    runtime.Boundary{StateDir: "/tmp/avm-state"},
+		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
+	}
+	w := &fakeWriter{
+		dryRunResult: []model.DiffEntry{
+			{Path: "/tmp/avm-test/updated", Reason: "updated"},
+			{Path: "/tmp/avm-test/created", Reason: "created"},
+		},
+	}
+	log := &fakeLog{}
+	r := NewRunner(repo, registryWith(t, driver), w, &fakeProcess{}, log)
+	_, err := r.Run(context.Background(), model.RunRequest{
+		Agent:       "alpha",
+		DriftPolicy: model.DriftKeep,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if w.applyCount != 1 {
+		t.Fatalf("Apply called %d times", w.applyCount)
+	}
+	wantApplied := []string{"/tmp/avm-test/created", "/tmp/avm-test/unchanged"}
+	if gotApplied := managedFilePaths(w.appliedFiles); !equalStrings(gotApplied, wantApplied) {
+		t.Fatalf("applied paths=%+v want %+v", gotApplied, wantApplied)
+	}
+	if len(log.records) != 1 || len(log.records[0].Drift) != 2 {
+		t.Fatalf("drift not recorded: %+v", log.records)
+	}
+}
+
+func TestRunner_Run_DriftMergeRejects(t *testing.T) {
 	repo := agentstore.New(t.TempDir())
 	mkAgentInRepo(t, repo, "alpha", []model.RuntimePref{{Runtime: "fake"}})
 	driver := &fakeDriver{
@@ -321,17 +434,39 @@ func TestRunner_Run_DriftKeepProceeds(t *testing.T) {
 	w := &fakeWriter{
 		dryRunResult: []model.DiffEntry{{Path: "/tmp/avm-test/managedfile", Reason: "updated"}},
 	}
+	p := &fakeProcess{}
 	log := &fakeLog{}
-	r := NewRunner(repo, registryWith(t, driver), w, &fakeProcess{}, log)
+	r := NewRunner(repo, registryWith(t, driver), w, p, log)
 	_, err := r.Run(context.Background(), model.RunRequest{
 		Agent:       "alpha",
-		DriftPolicy: model.DriftKeep,
+		DriftPolicy: model.DriftMerge,
 	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+	if err == nil {
+		t.Fatal("expected merge unsupported error")
 	}
-	if len(log.records) != 1 || len(log.records[0].Drift) != 1 {
-		t.Fatalf("drift not recorded: %+v", log.records)
+	se := AsError(err)
+	if se == nil {
+		t.Fatalf("want *Error, got %T %v", err, err)
+	}
+	if se.Code != CodeDriftMergeUnsupported {
+		t.Fatalf("want CodeDriftMergeUnsupported, got %s", se.Code)
+	}
+	if !strings.Contains(se.Message, "merge-back into the Agent is not yet implemented") ||
+		!strings.Contains(se.Message, "--drift keep") ||
+		!strings.Contains(se.Message, "--drift discard") {
+		t.Fatalf("unexpected message: %q", se.Message)
+	}
+	if se.Details["agent"] != "alpha" || se.Details["runtime"] != "fake" || se.Details["suggested_command"] == "" {
+		t.Fatalf("missing merge error details: %+v", se.Details)
+	}
+	if w.applyCount != 0 {
+		t.Fatalf("apply should not be called on merge rejection, got %d", w.applyCount)
+	}
+	if p.called {
+		t.Fatal("process should not launch on merge rejection")
+	}
+	if len(log.records) != 0 {
+		t.Fatalf("no run log expected on merge rejection, got %+v", log.records)
 	}
 }
 
@@ -460,4 +595,24 @@ func containsString(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func managedFilePaths(files []runtime.ManagedFile) []string {
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		paths = append(paths, file.Path)
+	}
+	return paths
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

@@ -297,24 +297,25 @@ func (s *Runner) Preview(ctx context.Context, req model.RunRequest) (*model.RunP
 	return &p, nil
 }
 
-// applyDriftPolicy decides whether to proceed with apply given a drift
-// list and a user-selected policy.
+// applyDriftPolicy decides which planned files may be applied given a
+// drift list and a user-selected policy.
 //
 // Behavior (post-rewrite — pure plumbing, no interactive default):
 //   - empty drift                      → proceed
 //   - DriftAsk + drift > 0             → return CodeDriftDetected (caller must
 //     re-issue with explicit --drift)
-//   - DriftKeep / DriftMerge / Discard → proceed; managedfile.Apply overwrites
-//
-// Merge-back-into-Agent semantics is a TODO; today merge and discard
-// both delegate to managedfile.Apply (which overwrites).
-func applyDriftPolicy(drift []model.DiffEntry, req model.RunRequest, agentName, rtName string) error {
+//   - DriftDiscard                     → apply every planned file
+//   - DriftKeep                        → skip updated drift paths; apply created
+//     and unchanged files
+//   - DriftMerge                       → return CodeDriftMergeUnsupported until
+//     merge-back into Agent is implemented
+func applyDriftPolicy(files []runtime.ManagedFile, drift []model.DiffEntry, req model.RunRequest, agentName, rtName string) ([]runtime.ManagedFile, error) {
 	if len(drift) == 0 {
-		return nil
+		return files, nil
 	}
 	switch req.DriftPolicy {
 	case model.DriftAsk:
-		return NewError(CodeDriftDetected,
+		return nil, NewError(CodeDriftDetected,
 			fmt.Sprintf("drift detected for agent %q on runtime %q; pass --drift", agentName, rtName),
 			map[string]any{
 				"agent":             agentName,
@@ -322,13 +323,44 @@ func applyDriftPolicy(drift []model.DiffEntry, req model.RunRequest, agentName, 
 				"entries":           drift,
 				"suggested_command": fmt.Sprintf("avm defaults set drift discard --profile %s", agentName),
 			})
-	case model.DriftKeep, model.DriftMerge, model.DriftDiscard:
-		return nil
+	case model.DriftKeep:
+		return keepDriftFiles(files, drift), nil
+	case model.DriftMerge:
+		return nil, NewError(CodeDriftMergeUnsupported,
+			fmt.Sprintf("drift merge-back into the Agent is not yet implemented for agent %q on runtime %q; pass --drift keep or --drift discard", agentName, rtName),
+			map[string]any{
+				"agent":             agentName,
+				"runtime":           rtName,
+				"entries":           drift,
+				"suggested_command": fmt.Sprintf("avm run %s --runtime %s --drift keep", agentName, rtName),
+			})
+	case model.DriftDiscard:
+		return files, nil
 	default:
-		return NewError(CodeValidation,
+		return nil, NewError(CodeValidation,
 			fmt.Sprintf("unknown drift policy %q", req.DriftPolicy),
 			map[string]any{"drift_policy": string(req.DriftPolicy)})
 	}
+}
+
+func keepDriftFiles(files []runtime.ManagedFile, drift []model.DiffEntry) []runtime.ManagedFile {
+	updated := make(map[string]struct{})
+	for _, entry := range drift {
+		if entry.Reason == "updated" {
+			updated[entry.Path] = struct{}{}
+		}
+	}
+	if len(updated) == 0 {
+		return files
+	}
+	out := make([]runtime.ManagedFile, 0, len(files))
+	for _, file := range files {
+		if _, ok := updated[file.Path]; ok {
+			continue
+		}
+		out = append(out, file)
+	}
+	return out
 }
 
 // Run executes the full launch flow.
@@ -348,6 +380,7 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 
 	// Drift gate (uses dryrun first so a buggy policy does not silently overwrite).
 	var drift []model.DiffEntry
+	filesToApply := plan.Files
 	if s.Writer != nil && len(plan.Files) > 0 {
 		drift, err = s.Writer.DryRun(ctx, plan.Files)
 		if err != nil {
@@ -355,14 +388,15 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 				"managed-file dryrun: "+err.Error(),
 				map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 		}
-		if err := applyDriftPolicy(drift, req, agent.Identity.Name, rtName); err != nil {
+		filesToApply, err = applyDriftPolicy(plan.Files, drift, req, agent.Identity.Name, rtName)
+		if err != nil {
 			return nil, err
 		}
 	}
 
 	// Apply the managed files.
-	if s.Writer != nil && len(plan.Files) > 0 {
-		if _, err := s.Writer.Apply(ctx, plan.Files); err != nil {
+	if s.Writer != nil && len(filesToApply) > 0 {
+		if _, err := s.Writer.Apply(ctx, filesToApply); err != nil {
 			return nil, WrapError(CodeIOFailure, err,
 				"managed-file apply: "+err.Error(),
 				map[string]any{"runtime": rtName, "agent": agent.Identity.Name})

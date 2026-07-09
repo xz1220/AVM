@@ -21,9 +21,11 @@ func newRunCmd(deps Deps) *cobra.Command {
 
 When profile is omitted, AVM uses the active profile selected by avm use.
 Pass --runtime to override sticky runtime defaults.
-Pass --drift {keep|merge|discard} to acknowledge drift between AVM Agent
-definition and existing managed config (the service returns DRIFT_DETECTED
-when drift exists and --drift is unset).
+Pass --drift {keep|discard} to acknowledge drift between AVM Agent
+definition and existing managed config. The merge policy is accepted as
+a preference value but not yet implemented for runs; it returns
+DRIFT_MERGE_UNSUPPORTED when drift exists. The service returns
+DRIFT_DETECTED when drift exists and --drift is unset.
 Pass --preview to render the plan without launching.`,
 		Args: cobra.RangeArgs(0, 1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -75,7 +77,7 @@ Pass --preview to render the plan without launching.`,
 	}
 	cmd.Flags().StringVar(&runtime, "runtime", "", "target runtime")
 	cmd.Flags().BoolVar(&preview, "preview", false, "show plan, do not launch")
-	cmd.Flags().StringVar(&drift, "drift", "", "keep|merge|discard (required when drift detected)")
+	cmd.Flags().StringVar(&drift, "drift", "", "keep|discard (merge: not yet implemented)")
 	return cmd
 }
 
