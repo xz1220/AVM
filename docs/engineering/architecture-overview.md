@@ -18,7 +18,7 @@ The durable product objects are:
 
 | Object | Current meaning |
 | --- | --- |
-| Agent | The only user-owned working profile. It contains identity, instructions, capability references, and runtime preferences. |
+| Agent | The user-owned working configuration. It contains identity, instructions, capability references, and runtime preferences. |
 | Capability | A reusable skill or MCP server stored in AVM's capability store and referenced by Agents. |
 | Package | A `.avm.zip` bundle containing Agent YAML files and capability blobs for install/export. |
 | Runtime | A registered execution backend. Current drivers are `codex`, `claude-code`, and `opencode`. |
@@ -26,6 +26,17 @@ The durable product objects are:
 There is no current Environment object, Memory object, active shell profile, or
 manual sync state in the core model. Those ideas existed in older design docs
 but were not adopted as the target architecture.
+
+### Vocabulary: Agent vs profile
+
+Agent remains the product and model noun. "Profile" is CLI-facing vocabulary
+for an Agent selected as a sticky working default, for example
+`avm use <profile>` and `avm run [profile]`.
+
+The preference layer's `Profile*` Go type names, such as
+`model.ProfilePreference` and `model.ProfileListItem`, describe preference
+records and daily CLI projections. They do not introduce a second product
+object. Existing on-disk YAML keys and JSON contract names are unchanged.
 
 ## Layer To Package Map
 
@@ -36,9 +47,9 @@ effects. `cmd/avm/main.go` is the only composition root.
 | --- | --- | --- |
 | Presentation | `internal/presentation/cli`, `internal/presentation/render` | Cobra commands, flag/stdin parsing, human and JSON rendering. The Go CLI is non-interactive plumbing; interactive UX belongs outside this layer. |
 | Application model | `internal/app/model` | AVM-stable product types: `Agent`, capability records/candidates, package manifests, run previews/results, diagnostics, request DTOs, and JSON/YAML tags. |
-| Application service | `internal/app/service` | Use-case orchestration: `AgentService`, `RunService`, `PackageService`, `CapabilityService`, `DiagnosticsService`, and `SystemService`. |
+| Application service | `internal/app/service` | Use-case orchestration: `AgentService`, `RunService`, `PreferenceService`, `PackageService`, `CapabilityService`, `DiagnosticsService`, and `SystemService`. |
 | Runtime integration | `internal/runtime`, `internal/runtime/{codex,claudecode,opencode}` | `Driver`, `Registry`, runtime value objects, capability discovery/export, Agent-to-runtime planning, boundary calculation, and launch specs. |
-| Infrastructure | `internal/infra/{home,agentstore,capstore,packageio,runlog,process,managedfile,profileskills,fsutil}` | Filesystem and process side effects: AVM home layout, Agent YAML persistence, content-addressed capability store, package zip IO, run log, atomic runtime-managed writes, process spawning, profile shared skill sync, and low-level file helpers. |
+| Infrastructure | `internal/infra/{home,agentstore,capstore,packageio,prefstore,runlog,process,managedfile,boundarymigrate,profileskills,fsutil}` | Filesystem and process side effects: AVM home layout, Agent YAML persistence, content-addressed capability store, package zip IO, preferences YAML persistence with locking, run log, atomic runtime-managed writes, process spawning, legacy boundary migration, profile shared skill filesystem primitives, and low-level file helpers. |
 
 ```
 cmd/avm/main.go
@@ -61,10 +72,12 @@ packages.
 
 1. Resolve the AVM home layout through `home.DefaultLayout`.
 2. Construct stores and side-effect implementations: `agentstore`, `capstore`,
-   `packageio`, `runlog`, `managedfile`, and `process`.
+   `packageio`, `prefstore`, `runlog`, `managedfile`, `boundarymigrate`, and
+   `process`.
 3. Build a runtime registry and register `codex.New(caps)`,
    `claudecode.New(caps)`, and `opencode.New()`.
-4. Assemble `service.Container`.
+4. Assemble `service.Container`, including `PreferenceService`, and inject the
+   preference manager as the run resolver.
 5. Hand a single `cli.Deps` value to `cli.NewRoot`.
 
 No lower package should know how the full system is assembled. Adding a service,
@@ -92,8 +105,14 @@ Important model facts:
   references. It does not contain environments or arbitrary include files.
 - `MappingStatus` is one of `native`, `rendered_as_instructions`, `ignored`, or
   `unsupported`; runtimes use it to report how each Agent field is represented.
-- `RunRequest.DriftPolicy` accepts `merge`, `discard`, or `keep`; unset drift
-  policy rejects detected drift instead of silently overwriting.
+- `RunIntent` captures raw CLI intent before sticky preferences are applied.
+  `ResolvedRunRequest` bridges that intent to a concrete `RunRequest` plus
+  `RunResolution` metadata.
+- `RunRequest.DriftPolicy` accepts `merge`, `discard`, or `keep`. Unset drift
+  policy returns `DRIFT_DETECTED` when drift exists. `keep` excludes drifted
+  files with reason `updated` from apply so user boundary edits survive for the
+  run. `discard` overwrites by applying every planned file. `merge` returns
+  `DRIFT_MERGE_UNSUPPORTED` until merge-back into the Agent is implemented.
 
 JSON tags in model structs are part of the public CLI protocol. YAML tags drive
 on-disk Agent files.
@@ -107,7 +126,8 @@ presentation depends only on `service.Container` and `model`.
 | Service | Role |
 | --- | --- |
 | `AgentService` | Create, list, show, edit, delete, clone, and rename Agents. |
-| `RunService` | Resolve runtime, sync profile skills, render a runtime plan, check drift, apply managed files, launch the runtime, and record run logs. |
+| `RunService` | Resolves raw run intent through an injected `RunResolver`, loads Agent/runtime, invokes boundary migration and profile skill sync seams, renders a runtime plan, checks drift, applies managed files, launches the runtime, and records run logs. |
+| `PreferenceService` | Owns sticky defaults for `avm use` and `avm defaults`, lists CLI profiles, and resolves `model.RunIntent` into `model.ResolvedRunRequest` through `ResolveRun`. Its store lives in `internal/infra/prefstore`. |
 | `PackageService` | Install, uninstall, export, and inspect `.avm.zip` packages. `List`/`Show` are limited until the installed-package registry exists. |
 | `CapabilityService` | Discover AVM-managed and runtime-global capabilities, import runtime globals into capstore, bootstrap a runtime's globals, and read stored capability records. |
 | `DiagnosticsService` | Report runtime and recent-run diagnostics. |
@@ -116,6 +136,10 @@ presentation depends only on `service.Container` and `model`.
 Services are where cross-cutting policy belongs. A runtime driver should not
 decide package conflict semantics, and an infra writer should not decide whether
 drift is acceptable for a user request.
+
+`ProfileSkillSyncer` in `internal/app/service/skillsync.go` owns cross-runtime
+profile shared skill promotion. `internal/infra/profileskills` only provides
+filesystem primitives: `SameSkillManifest` and `CopySkillDir`.
 
 ## Runtime Driver Contract
 
@@ -133,12 +157,20 @@ Every driver implements:
 | `ExportGlobal` | Convert one runtime-global capability to canonical AVM content for capstore import. |
 | `Plan` | Render an Agent into runtime-managed files plus field mappings and warnings. |
 | `Boundary` | Return the per-Agent/runtime isolation state dir, env vars, and runtime-native skill roots. |
-| `LaunchSpec` | Describe the process invocation used to launch the runtime. |
+| `LaunchSpec` | Describe the process invocation used to launch the runtime, using caller facts from `runtime.LaunchOptions`. |
 
 Runtime plans return `[]runtime.ManagedFile`. The application layer decides
 whether to apply the plan, and `infra/managedfile` performs the actual atomic
 writes. Runtime drivers should report a mapping for every Agent field they
 interpret, render, ignore, or cannot support.
+
+`LaunchSpec(ctx, agent, plan, runtime.LaunchOptions{ProjectDir: ...})` receives
+the caller's project directory when the CLI knows it. `runtime.LaunchSpec.Env`
+contains child environment overrides only; `internal/infra/process` merges those
+over `os.Environ` before spawning. Drivers signal a missing runtime binary by
+wrapping `runtime.ErrBinaryNotAvailable`; the service maps that to
+`RUNTIME_BINARY_MISSING`. Other launch-spec failures remain
+`RUNTIME_PLAN_FAILURE`.
 
 Current registered drivers:
 
@@ -162,9 +194,12 @@ $AVM_HOME/
   agents/        Agent YAML files
   capabilities/  Content-addressed capability records and payloads
   packages/      Installed package metadata cache
+  preferences.yaml  Sticky defaults for active profile, runtime, and drift
   runlog/        JSONL run records
   boundaries/    Runtime isolation state
 ```
+
+Preference updates use an adjacent `$AVM_HOME/preferences.yaml.lock` file.
 
 The target runtime boundary layout is Agent-first:
 
@@ -184,20 +219,29 @@ target the Agent-first layout.
 
 ## Run Flow
 
-`RunService` implements the run path:
+`RunService` exposes both raw-intent and resolved-request entry points. The CLI
+calls `PreviewIntent` or `ExecuteIntent` with `model.RunIntent`.
 
-1. Load the Agent from `agentstore`.
-2. Resolve runtime: explicit request wins; one configured runtime resolves
-   automatically; multiple runtimes require exactly one default or an explicit
-   `--runtime`.
-3. Sync profile-level shared skills with `infra/profileskills`.
-4. Ask the driver for a `runtime.Plan`.
-5. Ask the driver for the runtime `Boundary`.
-6. Use `managedfile.DryRun` to detect drift for previews or guarded runs.
-7. Apply `runtime.ManagedFile` writes through `managedfile.Apply`.
-8. Ask the driver for a `LaunchSpec`.
-9. Spawn the process through `infra/process`.
-10. Write the result to `infra/runlog`.
+1. `PreviewIntent` and `ExecuteIntent` resolve the intent through the injected
+   `RunResolver`, currently `PreferenceManager.ResolveRun`. The resolved
+   `RunRequest` carries the Agent/profile, runtime, drift policy, and
+   `ProjectPath`; the service attaches `RunResolution` metadata to the returned
+   preview or result.
+2. The resolved path loads the Agent from `agentstore`.
+3. The service resolves the runtime driver from the registry.
+4. Preview path: ask the driver for `Plan`, ask for `Boundary`, then run
+   `managedfile.DryRun`. Preview is strictly read-only: it does not migrate
+   boundaries, sync profile skills, apply files, build a launch spec, spawn a
+   process, or write a run log.
+5. Run path: ask the driver for `Boundary`; migrate the legacy
+   `$AVM_HOME/boundaries/<runtime>/<agent>` layout through the `BoundaryMigrator`
+   seam; sync profile shared skills through the `SkillSync` seam; ask the driver
+   for `Plan`; run `managedfile.DryRun`; filter planned files through the drift
+   policy; and apply the remaining files with `managedfile.Apply`.
+6. Run path then calls
+   `LaunchSpec(ctx, agent, plan, runtime.LaunchOptions{ProjectDir: req.ProjectPath})`,
+   spawns the process through `infra/process`, and writes the result to
+   `infra/runlog`.
 
 The Go CLI exposes this as non-interactive plumbing. If drift is present and no
 drift policy was supplied, the service returns a typed error instead of
@@ -268,13 +312,25 @@ behavior as complete until that store exists.
 
 ## Not Adopted From Older Designs
 
-Older architecture documents described concepts that are intentionally absent
-from the current implementation:
+Older architecture documents described concepts that are not all in the same
+state anymore.
+
+Since adopted:
+
+- `avm use` and persisted active-profile/default state exist through the
+  preference store. `internal/infra/prefstore` persists
+  `$AVM_HOME/preferences.yaml`; `internal/app/service/preferences.go` resolves
+  sticky defaults; `internal/presentation/cli/preferences.go` exposes
+  `avm use`, `avm defaults`, and `avm list`.
+
+Still intentionally absent:
 
 - Stable `AgentProfile.id` values such as `agt_...`: the current identity is
   `Agent.Identity.Name`.
-- `Environment`, `~/.avm/envs`, `avm env`, `avm use`, `avm activate`,
-  `avm deactivate`, manual `avm sync`, and active shell state.
+- `Environment`, `~/.avm/envs`, and `avm env`.
+- Shell-env activation state, including `avm activate` and `avm deactivate`.
+- Manual `avm sync`. Profile shared skill sync is part of the run service path,
+  not a separate user command.
 - `Memory` as a first-class AVM object.
 - Cline and Cursor runtime adapters.
 - Capability kinds such as commands, hooks, and toolsets.
@@ -288,11 +344,16 @@ and this document together.
 
 - System wiring: `cmd/avm/main.go`, then `internal/app/service/container.go`.
 - Product model: `internal/app/model/agent.go`,
-  `internal/app/model/capability.go`, `internal/app/model/package.go`, and
-  `internal/app/model/run.go`.
+  `internal/app/model/capability.go`, `internal/app/model/package.go`,
+  `internal/app/model/run.go`, and `internal/app/model/preferences.go`.
+- Preference resolution: `internal/app/service/preferences.go`,
+  `internal/infra/prefstore/store.go`, and
+  `internal/presentation/cli/preferences.go`.
 - Run orchestration: `internal/app/service/run.go`,
+  `internal/app/service/skillsync.go`,
   `internal/runtime/driver.go`, `internal/runtime/types.go`, and
   `internal/infra/managedfile/writer.go`.
+- Boundary migration: `internal/infra/boundarymigrate/migrate.go`.
 - Capability import: `internal/app/service/capability.go` and
   `internal/infra/capstore/store.go`.
 - Runtime-specific behavior: `internal/runtime/<name>/driver.go` plus the

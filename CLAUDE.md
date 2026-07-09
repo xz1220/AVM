@@ -39,9 +39,9 @@ Inside `internal/`, product flow is top-to-bottom. Reverse imports into presenta
 
 ```
 internal/presentation/{cli,render}          ← cobra commands, rendering. Only sees service.Container + model.
-internal/app/{model,service}                ← stable product model + use-case services (Agent/Run/Package/Capability/Diagnostics/System).
+internal/app/{model,service}                ← stable product model + use-case services (Agent/Run/Preferences/Package/Capability/Diagnostics/System).
 internal/runtime/{driver,registry,types}    ← Driver interface + per-runtime drivers (codex, claudecode, opencode).
-internal/infra/*                            ← side effects (agentstore, capstore, managedfile, process, runlog, packageio, profileskills, home, fsutil).
+internal/infra/*                            ← side effects (agentstore, capstore, prefstore, managedfile, process, runlog, packageio, boundarymigrate, profileskills, home, fsutil).
 ```
 
 `cmd/avm/main.go` is the **only** composition root: it builds the registry, instantiates each infra component, assembles a `service.Container`, and hands the CLI a `cli.Deps`. No package below it imports anything above it. When adding a new service or driver, wire it here — don't reach across layers.
@@ -50,7 +50,7 @@ The current architecture source of truth is [`docs/engineering/architecture-over
 
 ## Runtime driver contract
 
-Every runtime implements `runtime.Driver` (`internal/runtime/driver.go`) with `Facts / DiscoverGlobal / ExportGlobal / Plan / Boundary / LaunchSpec`. Each driver is self-contained under `internal/runtime/<name>/`.
+Every runtime implements `runtime.Driver` (`internal/runtime/driver.go`) with `Facts / DiscoverGlobal / ExportGlobal / Plan / Boundary / LaunchSpec` (LaunchSpec takes LaunchOptions). Each driver is self-contained under `internal/runtime/<name>/`.
 
 Two invariants the application layer relies on:
 
