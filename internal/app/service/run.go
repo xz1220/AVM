@@ -96,34 +96,36 @@ func (s *Runner) resolveRuntime(req model.RunRequest, agent *model.Agent) (strin
 		})
 }
 
-// loadPlan loads agent + driver and produces a Plan and Boundary.
-func (s *Runner) loadPlan(ctx context.Context, req model.RunRequest) (*model.Agent, runtime.Driver, *runtime.Plan, runtime.Boundary, string, error) {
+func (s *Runner) loadRuntime(ctx context.Context, req model.RunRequest) (*model.Agent, runtime.Driver, string, error) {
 	if s.Repo == nil || s.Runtimes == nil {
-		return nil, nil, nil, runtime.Boundary{}, "", errors.New("runner: missing dependencies")
+		return nil, nil, "", errors.New("runner: missing dependencies")
 	}
 	agent, err := s.Repo.Get(req.Agent)
 	if err != nil {
 		if errors.Is(err, agentstore.ErrNotFound) {
-			return nil, nil, nil, runtime.Boundary{}, "", AgentNotFoundError(req.Agent, err)
+			return nil, nil, "", AgentNotFoundError(req.Agent, err)
 		}
-		return nil, nil, nil, runtime.Boundary{}, "", WrapError(CodeIOFailure, err,
+		return nil, nil, "", WrapError(CodeIOFailure, err,
 			"load agent: "+err.Error(), map[string]any{"agent": req.Agent})
 	}
 	rtName, err := s.resolveRuntime(req, agent)
 	if err != nil {
-		return agent, nil, nil, runtime.Boundary{}, "", err
+		return agent, nil, "", err
 	}
 	drv, err := s.Runtimes.Resolve(rtName)
 	if err != nil {
-		return agent, nil, nil, runtime.Boundary{}, rtName, WrapError(CodeRuntimeNotFound, err,
+		return agent, nil, rtName, WrapError(CodeRuntimeNotFound, err,
 			fmt.Sprintf("resolve runtime %q: %v", rtName, err),
 			map[string]any{"runtime": rtName})
 	}
-	syncWarnings, err := profileskills.Sync(ctx, agent, s.Runtimes)
+	return agent, drv, rtName, nil
+}
+
+// loadPlan loads agent + driver and produces a Plan and Boundary.
+func (s *Runner) loadPlan(ctx context.Context, req model.RunRequest) (*model.Agent, runtime.Driver, *runtime.Plan, runtime.Boundary, string, error) {
+	agent, drv, rtName, err := s.loadRuntime(ctx, req)
 	if err != nil {
-		return agent, drv, nil, runtime.Boundary{}, rtName, WrapError(CodeIOFailure, err,
-			fmt.Sprintf("profile shared skill sync failed: %v", err),
-			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
+		return agent, drv, nil, runtime.Boundary{}, rtName, err
 	}
 	plan, err := drv.Plan(ctx, agent)
 	if err != nil {
@@ -131,7 +133,6 @@ func (s *Runner) loadPlan(ctx context.Context, req model.RunRequest) (*model.Age
 			fmt.Sprintf("runtime %q failed to render plan: %v", rtName, err),
 			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 	}
-	plan.Warnings = append(plan.Warnings, syncWarnings...)
 	bnd, err := drv.Boundary(ctx, agent)
 	if err != nil {
 		return agent, drv, plan, runtime.Boundary{}, rtName, WrapError(CodeRuntimePlanFailure, err,
@@ -368,15 +369,34 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 	if s.Process == nil {
 		return nil, errors.New("runner: missing process runner")
 	}
-	agent, drv, plan, bnd, rtName, err := s.loadPlan(ctx, req)
+	agent, drv, rtName, err := s.loadRuntime(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+	bnd, err := drv.Boundary(ctx, agent)
+	if err != nil {
+		return nil, WrapError(CodeRuntimePlanFailure, err,
+			fmt.Sprintf("runtime %q boundary failure: %v", rtName, err),
+			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 	}
 	if err := migrateLegacyBoundary(agent.Identity.Name, rtName, bnd); err != nil {
 		return nil, WrapError(CodeIOFailure, err,
 			"migrate runtime boundary: "+err.Error(),
 			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 	}
+	syncWarnings, err := profileskills.Sync(ctx, agent, s.Runtimes)
+	if err != nil {
+		return nil, WrapError(CodeIOFailure, err,
+			fmt.Sprintf("profile shared skill sync failed: %v", err),
+			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
+	}
+	plan, err := drv.Plan(ctx, agent)
+	if err != nil {
+		return nil, WrapError(CodeRuntimePlanFailure, err,
+			fmt.Sprintf("runtime %q failed to render plan: %v", rtName, err),
+			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
+	}
+	plan.Warnings = append(plan.Warnings, syncWarnings...)
 
 	// Drift gate (uses dryrun first so a buggy policy does not silently overwrite).
 	var drift []model.DiffEntry

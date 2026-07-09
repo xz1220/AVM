@@ -10,11 +10,8 @@ import (
 
 	"github.com/xz1220/agent-vm/internal/app/model"
 	"github.com/xz1220/agent-vm/internal/infra/agentstore"
-	"github.com/xz1220/agent-vm/internal/infra/capstore"
 	"github.com/xz1220/agent-vm/internal/infra/process"
 	"github.com/xz1220/agent-vm/internal/runtime"
-	"github.com/xz1220/agent-vm/internal/runtime/claudecode"
-	"github.com/xz1220/agent-vm/internal/runtime/codex"
 )
 
 // fakeWriter is a stand-in for managedfile.Writer that records calls.
@@ -121,54 +118,66 @@ func TestRunner_Preview_HappyPath(t *testing.T) {
 	}
 }
 
-func TestRunner_Preview_ProjectsCodexBoundarySkillsIntoClaudeProfile(t *testing.T) {
+func TestRunner_PreviewDoesNotSyncProfileSkills_RunDoes(t *testing.T) {
 	avmHome := t.TempDir()
 	t.Setenv("AVM_HOME", avmHome)
 	t.Setenv("HOME", t.TempDir())
 
 	repo := agentstore.New(t.TempDir())
-	mkAgentInRepo(t, repo, "mbti", []model.RuntimePref{{Runtime: claudecode.Name}})
+	mkAgentInRepo(t, repo, "mbti", []model.RuntimePref{{Runtime: "fake-a"}})
 
-	codexBoundary, err := runtime.BoundaryStateDir(codex.Name, "mbti")
+	boundaryA := filepath.Join(avmHome, "boundaries", "mbti", "fake-a")
+	boundaryB := filepath.Join(avmHome, "boundaries", "mbti", "fake-b")
+	writeServiceTestSkill(t, filepath.Join(boundaryA, "skills", "plan"), "# plan a\n")
+	writeServiceTestSkill(t, filepath.Join(boundaryB, "skills", "plan"), "# plan b\n")
+
+	driverA := &fakeDriver{
+		name:   "fake-a",
+		plan:   &runtime.Plan{},
+		bnd:    runtime.Boundary{StateDir: boundaryA, SkillRoots: []runtime.SkillRoot{{Path: filepath.Join(boundaryA, "skills")}}},
+		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
+	}
+	driverB := &fakeDriver{
+		name:   "fake-b",
+		plan:   &runtime.Plan{},
+		bnd:    runtime.Boundary{StateDir: boundaryB, SkillRoots: []runtime.SkillRoot{{Path: filepath.Join(boundaryB, "skills")}}},
+		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
+	}
+	r := NewRunner(repo, registryWith(t, driverA, driverB), &fakeWriter{}, &fakeProcess{}, &fakeLog{})
+
+	shared, err := runtime.ProfileSharedSkillsDir("mbti")
 	if err != nil {
-		t.Fatalf("BoundaryStateDir: %v", err)
+		t.Fatalf("ProfileSharedSkillsDir: %v", err)
 	}
-	bundle := filepath.Join(codexBoundary, ".codex", "superpowers", "skills")
-	writeServiceTestSkill(t, filepath.Join(bundle, "plan"), "# plan\n")
-	link := filepath.Join(codexBoundary, ".agents", "skills", "superpowers")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatalf("mkdir link parent: %v", err)
-	}
-	if err := os.Symlink(bundle, link); err != nil {
-		t.Fatalf("symlink bundle: %v", err)
-	}
-
-	caps := capstore.New(t.TempDir())
-	r := NewRunner(
-		repo,
-		registryWith(t, codex.New(caps), claudecode.New(caps)),
-		&fakeWriter{},
-		&fakeProcess{},
-		&fakeLog{},
-	)
 	pv, err := r.Preview(context.Background(), model.RunRequest{
 		Agent:   "mbti",
-		Runtime: claudecode.Name,
+		Runtime: "fake-a",
 	})
 	if err != nil {
 		t.Fatalf("Preview: %v", err)
 	}
-	wantBoundary := filepath.Join(avmHome, "boundaries", "mbti", claudecode.Name)
-	if pv.Boundary.StateDir != wantBoundary {
-		t.Fatalf("Boundary.StateDir=%q want %q", pv.Boundary.StateDir, wantBoundary)
+	if pv.Boundary.StateDir != boundaryA {
+		t.Fatalf("Boundary.StateDir=%q want %q", pv.Boundary.StateDir, boundaryA)
 	}
-	wantWrite := filepath.Join(wantBoundary, "skills", "plan", "SKILL.md")
-	if !containsString(pv.WritePaths, wantWrite) {
-		t.Fatalf("expected write path %s, got %+v", wantWrite, pv.WritePaths)
+	if len(pv.Warnings) != 0 {
+		t.Fatalf("preview warnings=%+v, want none", pv.Warnings)
 	}
-	shared, _ := runtime.ProfileSharedSkillsDir("mbti")
+	if _, err := os.Stat(shared); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("preview should not create shared skills dir, stat err=%v", err)
+	}
+
+	res, err := r.Run(context.Background(), model.RunRequest{
+		Agent:   "mbti",
+		Runtime: "fake-a",
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(shared, "plan", "SKILL.md")); err != nil {
-		t.Fatalf("expected profile shared skill promoted: %v", err)
+		t.Fatalf("run should sync shared skill: %v", err)
+	}
+	if !containsWarningCode(res.Preview.Warnings, "profile-skill-conflict") {
+		t.Fatalf("run preview warnings=%+v, want profile-skill-conflict", res.Preview.Warnings)
 	}
 }
 
@@ -591,6 +600,15 @@ func writeServiceTestSkill(t *testing.T, dir, body string) {
 func containsString(items []string, want string) bool {
 	for _, item := range items {
 		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func containsWarningCode(items []model.Warning, want string) bool {
+	for _, item := range items {
+		if item.Code == want {
 			return true
 		}
 	}

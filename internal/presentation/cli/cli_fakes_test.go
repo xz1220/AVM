@@ -165,17 +165,20 @@ type fakeRunner struct {
 	preview      *model.RunPreview
 	previewErr   error
 	previewErrs  []error // queue, popped per call (overrides previewErr)
-	previewCount int
+	previewIndex int
+	previewCalls int
 	result       *model.RunResult
 	runErr       error
+	runCalls     int
 	lastReq      model.RunRequest
 }
 
 func (f *fakeRunner) Preview(ctx context.Context, req model.RunRequest) (*model.RunPreview, error) {
 	f.lastReq = req
-	if f.previewCount < len(f.previewErrs) {
-		err := f.previewErrs[f.previewCount]
-		f.previewCount++
+	f.previewCalls++
+	if f.previewIndex < len(f.previewErrs) {
+		err := f.previewErrs[f.previewIndex]
+		f.previewIndex++
 		if err != nil {
 			return nil, err
 		}
@@ -190,6 +193,7 @@ func (f *fakeRunner) Preview(ctx context.Context, req model.RunRequest) (*model.
 
 func (f *fakeRunner) Run(ctx context.Context, req model.RunRequest) (*model.RunResult, error) {
 	f.lastReq = req
+	f.runCalls++
 	if f.runErr != nil {
 		return nil, f.runErr
 	}

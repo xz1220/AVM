@@ -45,12 +45,12 @@ Pass --preview to render the plan without launching.`,
 			req := resolved.Request
 			g := globalFlags(c)
 
-			pv, err := deps.Services.Run.Preview(c.Context(), req)
-			if err != nil {
-				return err
-			}
-			pv.Resolution = &resolved.Resolution
 			if preview {
+				pv, err := deps.Services.Run.Preview(c.Context(), req)
+				if err != nil {
+					return err
+				}
+				pv.Resolution = &resolved.Resolution
 				if g.JSON {
 					return jsonWrite(c.OutOrStdout(), pv)
 				}
