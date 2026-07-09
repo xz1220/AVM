@@ -286,6 +286,26 @@ func TestRunner_Run_AppliesAndLogs(t *testing.T) {
 	}
 }
 
+func TestRunner_RunPassesProjectPathToLaunchOptions(t *testing.T) {
+	repo := agentstore.New(t.TempDir())
+	mkAgentInRepo(t, repo, "alpha", []model.RuntimePref{{Runtime: "fake"}})
+	driver := &fakeDriver{
+		name:   "fake",
+		plan:   &runtime.Plan{},
+		bnd:    runtime.Boundary{StateDir: "/tmp/avm-state"},
+		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
+	}
+	projectPath := t.TempDir()
+	r := NewRunner(repo, registryWith(t, driver), &fakeWriter{}, &fakeProcess{}, &fakeLog{}, nil)
+	_, err := r.Run(context.Background(), model.RunRequest{Agent: "alpha", ProjectPath: projectPath})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if driver.launchOpts.ProjectDir != projectPath {
+		t.Fatalf("ProjectDir=%q want %q", driver.launchOpts.ProjectDir, projectPath)
+	}
+}
+
 // With DriftAsk (default) and drift detected, Run must reject — this is
 // the new plumbing-style gate. Caller must pass --drift to proceed.
 func TestRunner_Run_DriftAskRejects(t *testing.T) {

@@ -284,6 +284,7 @@ func (s *PreferenceManager) ResolveRun(ctx context.Context, intent model.RunInte
 			Agent:       profile,
 			Runtime:     runtimeName,
 			DriftPolicy: drift,
+			ProjectPath: projectPath,
 		},
 		Resolution: model.RunResolution{
 			Profile: model.ResolvedValue{Value: profile, Source: profileSource},

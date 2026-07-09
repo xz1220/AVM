@@ -47,7 +47,14 @@ type Driver interface {
 	Boundary(ctx context.Context, agent *model.Agent) (Boundary, error)
 
 	// LaunchSpec describes how to spawn the runtime for this Agent.
-	LaunchSpec(ctx context.Context, agent *model.Agent, plan *Plan) (LaunchSpec, error)
+	LaunchSpec(ctx context.Context, agent *model.Agent, plan *Plan, opts LaunchOptions) (LaunchSpec, error)
+}
+
+// LaunchOptions carries caller-owned launch facts that are not part of
+// runtime-managed config. ProjectDir is the caller's project/working
+// directory; empty means unknown.
+type LaunchOptions struct {
+	ProjectDir string
 }
 
 // Exported is the result of Driver.ExportGlobal — a canonical

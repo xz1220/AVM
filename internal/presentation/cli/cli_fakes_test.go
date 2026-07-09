@@ -284,6 +284,7 @@ func (f *fakePreferences) ResolveRun(ctx context.Context, intent model.RunIntent
 			Agent:       profile,
 			Runtime:     intent.Runtime,
 			DriftPolicy: intent.DriftPolicy,
+			ProjectPath: intent.ProjectPath,
 		},
 		Resolution: model.RunResolution{
 			Profile: model.ResolvedValue{Value: profile, Source: source},

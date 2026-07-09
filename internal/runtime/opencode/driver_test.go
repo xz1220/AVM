@@ -193,7 +193,7 @@ func TestLaunchSpec(t *testing.T) {
 	t.Setenv("AVM_HOME", t.TempDir())
 	d := New()
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{})
+	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}

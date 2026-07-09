@@ -156,22 +156,8 @@ func TestPlan_FieldMappings(t *testing.T) {
 
 func TestPlan_WritesAgentsMDUnderWorkspace(t *testing.T) {
 	tmp := t.TempDir()
-	callerCwd := t.TempDir()
 	t.Setenv("AVM_HOME", tmp)
 	t.Setenv("HOME", t.TempDir())
-
-	origWd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origWd) })
-	if err := os.Chdir(callerCwd); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
-	resolvedCwd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd after Chdir: %v", err)
-	}
 
 	d := New(nil)
 	a := &model.Agent{
@@ -196,8 +182,8 @@ func TestPlan_WritesAgentsMDUnderWorkspace(t *testing.T) {
 		t.Fatalf("AGENTS.md missing at %s; files=%+v", wantPath, plan.Files)
 	}
 	contents := string(agentsFile.Contents)
-	if !strings.Contains(contents, "The user-authorized working directory is `"+resolvedCwd+"`") {
-		t.Fatalf("AGENTS.md missing user cwd %q\n--- AGENTS.md ---\n%s", resolvedCwd, contents)
+	if !strings.Contains(contents, "stay focused") {
+		t.Fatalf("AGENTS.md missing agent instructions\n--- AGENTS.md ---\n%s", contents)
 	}
 }
 
@@ -319,7 +305,7 @@ func TestLaunchSpec_NoBinary(t *testing.T) {
 	t.Setenv("AVM_HOME", t.TempDir())
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	if _, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}); err == nil {
+	if _, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{}); err == nil {
 		t.Fatalf("expected error when binary missing")
 	}
 }
@@ -334,7 +320,7 @@ func TestLaunchSpec_PopulatesEnv(t *testing.T) {
 	t.Setenv("AVM_HOME", t.TempDir())
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{})
+	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
@@ -352,11 +338,7 @@ func TestLaunchSpec_PopulatesEnv(t *testing.T) {
 	}
 }
 
-// Codex on npm/nvm installs is a `#!/usr/bin/env node` shebang, so the
-// spawned child needs PATH (and other parent vars) to resolve `node`.
-// Runtime-owned env vars are still forced to the boundary so user-global
-// Codex state does not leak into the Agent run.
-func TestLaunchSpec_InheritsParentEnvAndOverridesBoundaryVars(t *testing.T) {
+func TestLaunchSpec_EnvContainsOnlyBoundaryOverrides(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "codex")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -367,16 +349,19 @@ func TestLaunchSpec_InheritsParentEnvAndOverridesBoundaryVars(t *testing.T) {
 	t.Setenv("AVM_HOME", avmHome)
 	t.Setenv(EnvHome, "/should/be/overridden") // simulate user shell already setting CODEX_HOME
 	t.Setenv("HOME", "/user/home/should/not/leak")
+	t.Setenv("AVM_CODEX_TEST_PARENT_ONLY", "ok")
 
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{})
+	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
-	// PATH must be inherited so codex's `#!/usr/bin/env node` shebang works.
-	if got := spec.Env["PATH"]; got != dir {
-		t.Errorf("expected PATH=%q (inherited from parent), got %q", dir, got)
+	if _, ok := spec.Env["PATH"]; ok {
+		t.Errorf("PATH should be merged by process runner, not driver Env: %+v", spec.Env)
+	}
+	if _, ok := spec.Env["AVM_CODEX_TEST_PARENT_ONLY"]; ok {
+		t.Errorf("parent-only env should be merged by process runner, not driver Env: %+v", spec.Env)
 	}
 	// CODEX_HOME must be overridden to the boundary, not the parent value.
 	wantBoundary := filepath.Join(avmHome, "boundaries", "demo", Name)
@@ -404,25 +389,9 @@ func TestLaunchSpec_CdPinnedToWorkspaceAndUserCwdAsAddDir(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("AVM_HOME", avmHome)
 
-	origWd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origWd) })
-	if err := os.Chdir(callerCwd); err != nil {
-		t.Fatalf("Chdir: %v", err)
-	}
-	// Resolve symlinks so the comparison matches what os.Getwd returns
-	// inside the driver on platforms (macOS) where TempDir lives under
-	// /var → /private/var.
-	resolvedCwd, err := filepath.EvalSymlinks(callerCwd)
-	if err != nil {
-		t.Fatalf("EvalSymlinks: %v", err)
-	}
-
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{})
+	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{ProjectDir: callerCwd})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
@@ -434,8 +403,8 @@ func TestLaunchSpec_CdPinnedToWorkspaceAndUserCwdAsAddDir(t *testing.T) {
 	if got, ok := argValue(spec.Args, "--cd"); !ok || got != wantWorkspace {
 		t.Fatalf("Args=%v want --cd %s", spec.Args, wantWorkspace)
 	}
-	if got, ok := argValue(spec.Args, "--add-dir"); !ok || got != resolvedCwd {
-		t.Fatalf("Args=%v want --add-dir %s", spec.Args, resolvedCwd)
+	if got, ok := argValue(spec.Args, "--add-dir"); !ok || got != callerCwd {
+		t.Fatalf("Args=%v want --add-dir %s", spec.Args, callerCwd)
 	}
 }
 
@@ -458,18 +427,9 @@ func TestLaunchSpec_AddDirOmittedWhenCallerCwdInsideBoundary(t *testing.T) {
 	if err := os.MkdirAll(boundarySubdir, 0o755); err != nil {
 		t.Fatalf("MkdirAll boundary subdir: %v", err)
 	}
-	origWd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origWd) })
-	if err := os.Chdir(boundarySubdir); err != nil {
-		t.Fatalf("Chdir boundary subdir: %v", err)
-	}
-
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{})
+	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{ProjectDir: boundarySubdir})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
@@ -845,38 +805,25 @@ approval_policy = "never"
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("AVM_HOME", avmHome)
 
-	origWd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("Getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origWd) })
-	if err := os.Chdir(fakeHome); err != nil {
-		t.Fatalf("Chdir to fakeHome: %v", err)
-	}
-
 	d := New(capstore.New(t.TempDir()))
 	a := &model.Agent{Identity: model.Identity{Name: "mbti"}}
 	plan, err := d.Plan(context.Background(), a)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	spec, err := d.LaunchSpec(context.Background(), a, plan)
+	spec, err := d.LaunchSpec(context.Background(), a, plan, runtime.LaunchOptions{ProjectDir: fakeHome})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
 
 	wantBoundary := filepath.Join(avmHome, "boundaries", "mbti", Name)
 	wantWorkspace := filepath.Join(wantBoundary, workspaceDirName)
-	resolvedFakeHome, err := filepath.EvalSymlinks(fakeHome)
-	if err != nil {
-		t.Fatalf("EvalSymlinks fakeHome: %v", err)
-	}
 
 	if got, ok := argValue(spec.Args, "--cd"); !ok || got != wantWorkspace {
 		t.Fatalf("Args=%v want --cd %s", spec.Args, wantWorkspace)
 	}
-	if got, ok := argValue(spec.Args, "--add-dir"); !ok || got != resolvedFakeHome {
-		t.Fatalf("Args=%v want --add-dir %s", spec.Args, resolvedFakeHome)
+	if got, ok := argValue(spec.Args, "--add-dir"); !ok || got != fakeHome {
+		t.Fatalf("Args=%v want --add-dir %s", spec.Args, fakeHome)
 	}
 	if spec.Env[EnvHome] != wantBoundary {
 		t.Errorf("%s=%q want %q", EnvHome, spec.Env[EnvHome], wantBoundary)

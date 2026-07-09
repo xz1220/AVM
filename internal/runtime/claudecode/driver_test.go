@@ -290,7 +290,7 @@ func TestLaunchSpec_PopulatesEnv(t *testing.T) {
 	t.Setenv("AVM_CLAUDE_TEST_INHERIT", "ok")
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
-	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{})
+	spec, err := d.LaunchSpec(context.Background(), a, &runtime.Plan{}, runtime.LaunchOptions{})
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
@@ -302,13 +302,11 @@ func TestLaunchSpec_PopulatesEnv(t *testing.T) {
 			t.Errorf("missing env var %q in launch spec", k)
 		}
 	}
-	// Parent process environment must be inherited so Node-based
-	// installs of `claude` can resolve `node` via PATH.
-	if got := spec.Env["AVM_CLAUDE_TEST_INHERIT"]; got != "ok" {
-		t.Errorf("expected parent env to be inherited (AVM_CLAUDE_TEST_INHERIT=ok), got %q", got)
+	if _, ok := spec.Env["AVM_CLAUDE_TEST_INHERIT"]; ok {
+		t.Errorf("parent-only env should be merged by process runner, not driver Env: %+v", spec.Env)
 	}
-	if got := spec.Env["PATH"]; got == "" {
-		t.Errorf("expected PATH inherited from parent, got empty")
+	if _, ok := spec.Env["PATH"]; ok {
+		t.Errorf("PATH should be merged by process runner, not driver Env: %+v", spec.Env)
 	}
 	// Boundary env must still win over any inherited copy.
 	bnd := filepath.Join(os.Getenv("AVM_HOME"), "boundaries", "demo", Name)

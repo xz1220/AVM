@@ -368,7 +368,7 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 }
 
 // LaunchSpec describes how to spawn openclaw/opencode.
-func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runtime.Plan) (runtime.LaunchSpec, error) {
+func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runtime.Plan, opts runtime.LaunchOptions) (runtime.LaunchSpec, error) {
 	facts, err := d.Facts(ctx)
 	if err != nil {
 		return runtime.LaunchSpec{}, err

@@ -341,7 +341,7 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 		}
 	}
 
-	spec, err := drv.LaunchSpec(ctx, agent, plan)
+	spec, err := drv.LaunchSpec(ctx, agent, plan, runtime.LaunchOptions{ProjectDir: req.ProjectPath})
 	if err != nil {
 		return nil, WrapError(CodeRuntimePlanFailure, err,
 			fmt.Sprintf("runtime %q launch spec: %v", rtName, err),

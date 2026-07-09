@@ -28,6 +28,7 @@ type RunRequest struct {
 	Agent       string      `json:"agent"`
 	Runtime     string      `json:"runtime,omitempty"`
 	DriftPolicy DriftPolicy `json:"drift_policy,omitempty"`
+	ProjectPath string      `json:"project_path,omitempty"`
 }
 
 // DriftPolicy describes how the user wants AVM to react when the

@@ -762,14 +762,9 @@ func claudeProjectSkillsDir(boundary string) string {
 
 // LaunchSpec describes how to spawn `claude`.
 //
-// process.Runner replaces the child env wholesale when spec.Env is
-// non-empty (see internal/infra/process/runner.go). Claude Code on
-// Node-based installs (npm / nvm / volta) starts via a `#!/usr/bin/env
-// node` shebang, so the spawned process needs PATH (and friends) to
-// resolve `node`. We inherit the parent process environment first and
-// then overlay the per-Agent boundary values so the four
-// CLAUDE_CONFIG_DIR / plugin-cache / tmp / debug vars take precedence.
-func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runtime.Plan) (runtime.LaunchSpec, error) {
+// Env contains only per-Agent boundary overrides; process.Runner merges those
+// values over the parent environment when spawning.
+func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runtime.Plan, opts runtime.LaunchOptions) (runtime.LaunchSpec, error) {
 	facts, err := d.Facts(ctx)
 	if err != nil {
 		return runtime.LaunchSpec{}, err
@@ -781,7 +776,7 @@ func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runti
 	if err != nil {
 		return runtime.LaunchSpec{}, err
 	}
-	env := inheritEnviron(os.Environ())
+	env := map[string]string{}
 	for k, v := range bnd.Env {
 		env[k] = v
 	}
@@ -791,20 +786,6 @@ func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runti
 		Env:   env,
 		Stdin: true,
 	}, nil
-}
-
-// inheritEnviron parses an os.Environ() slice into a map. Mirrors the
-// codex driver's helper; kept local so each driver stays self-contained.
-func inheritEnviron(parent []string) map[string]string {
-	out := make(map[string]string, len(parent))
-	for _, e := range parent {
-		i := strings.IndexByte(e, '=')
-		if i <= 0 {
-			continue
-		}
-		out[e[:i]] = e[i+1:]
-	}
-	return out
 }
 
 // userClaudeHomes returns user-level Claude Code config home candidates

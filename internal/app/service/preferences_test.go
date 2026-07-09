@@ -116,6 +116,13 @@ func TestPreferences_ProjectScopeOverridesUserScope(t *testing.T) {
 	if resolved.Request.Runtime != "claude-code" || resolved.Resolution.Runtime.Source != model.ResolutionSourceProjectProfile {
 		t.Fatalf("project preference did not win: %+v", resolved)
 	}
+	wantProject, err := canonicalProjectPath(project)
+	if err != nil {
+		t.Fatalf("canonicalProjectPath: %v", err)
+	}
+	if resolved.Request.ProjectPath != wantProject {
+		t.Fatalf("ProjectPath=%q want %q", resolved.Request.ProjectPath, wantProject)
+	}
 }
 
 func TestPreferences_AmbiguousRuntimeReturnsSuggestedCommand(t *testing.T) {

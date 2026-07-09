@@ -7,6 +7,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"sort"
+	"strings"
 
 	"github.com/xz1220/agent-vm/internal/runtime"
 )
@@ -28,9 +30,9 @@ func New() *OS { return &OS{} }
 
 // Run spawns the configured binary and waits for it. The runtime's
 // stdout/stderr always inherit from the parent. Stdin is inherited only
-// when spec.Stdin == true. spec.Env replaces the child's environment
-// completely (no merge with os.Environ); when empty, the parent env is
-// inherited.
+// when spec.Stdin == true. spec.Env contains child environment overrides
+// only; they are merged over os.Environ, override values win on key
+// collision, and the resulting environment is sorted by key.
 func (OS) Run(ctx context.Context, spec runtime.LaunchSpec) (Result, error) {
 	if spec.Bin == "" {
 		return Result{}, errors.New("process: empty Bin")
@@ -44,14 +46,7 @@ func (OS) Run(ctx context.Context, spec runtime.LaunchSpec) (Result, error) {
 	if spec.Workdir != "" {
 		cmd.Dir = spec.Workdir
 	}
-	if len(spec.Env) > 0 {
-		env := make([]string, 0, len(spec.Env))
-		for k, v := range spec.Env {
-			env = append(env, k+"="+v)
-		}
-		cmd.Env = env
-	}
-	// else: cmd.Env remains nil → child inherits os.Environ.
+	cmd.Env = mergeEnv(os.Environ(), spec.Env)
 
 	if err := cmd.Run(); err != nil {
 		// Honor cancellation explicitly.
@@ -65,4 +60,33 @@ func (OS) Run(ctx context.Context, spec runtime.LaunchSpec) (Result, error) {
 		return Result{ExitCode: -1}, err
 	}
 	return Result{ExitCode: cmd.ProcessState.ExitCode()}, nil
+}
+
+func mergeEnv(parent []string, overrides map[string]string) []string {
+	env := make(map[string]string, len(parent)+len(overrides))
+	for _, entry := range parent {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || key == "" {
+			continue
+		}
+		env[key] = value
+	}
+	for key, value := range overrides {
+		if key == "" {
+			continue
+		}
+		env[key] = value
+	}
+
+	keys := make([]string, 0, len(env))
+	for key := range env {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, key+"="+env[key])
+	}
+	return out
 }

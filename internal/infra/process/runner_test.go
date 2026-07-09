@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"reflect"
 	"testing"
 	"time"
 
@@ -66,22 +67,32 @@ func TestRun_Cancel(t *testing.T) {
 	}
 }
 
-func TestRun_EnvOverridesParent(t *testing.T) {
+func TestRun_MergesEnvOverridesWithParent(t *testing.T) {
 	bin := mustLookPath(t, "sh")
-	t.Setenv("PARENT_ONLY_VAR", "parent-value")
+	t.Setenv("AVM_PROCESS_PARENT_ONLY", "parent-value")
+	t.Setenv("AVM_PROCESS_OVERRIDE", "parent-value")
 	r := New()
-	// Explicit empty-but-non-nil-via-presence Env: pass a single var
-	// only and verify the child does NOT see PARENT_ONLY_VAR.
 	res, err := r.Run(context.Background(), runtime.LaunchSpec{
 		Bin:  bin,
-		Args: []string{"-c", "test -z \"$PARENT_ONLY_VAR\""},
-		Env:  map[string]string{"FOO": "bar"},
+		Args: []string{"-c", `test "$AVM_PROCESS_PARENT_ONLY" = parent-value && test "$AVM_PROCESS_OVERRIDE" = child-value`},
+		Env:  map[string]string{"AVM_PROCESS_OVERRIDE": "child-value"},
 	})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if res.ExitCode != 0 {
-		t.Fatalf("expected child env to NOT include PARENT_ONLY_VAR, exit=%d", res.ExitCode)
+		t.Fatalf("expected parent env preserved and override applied, exit=%d", res.ExitCode)
+	}
+}
+
+func TestMergeEnv_SortedAndOverrides(t *testing.T) {
+	got := mergeEnv(
+		[]string{"B=parent", "A=1", "B=last-parent-value", "NO_EQUALS", "=empty"},
+		map[string]string{"B": "override", "C": "3"},
+	)
+	want := []string{"A=1", "B=override", "C=3"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("mergeEnv=%+v want %+v", got, want)
 	}
 }
 

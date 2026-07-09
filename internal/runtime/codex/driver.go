@@ -271,11 +271,8 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 	}
 
 	// Build instructions text: AVM Agent identity & instructions become
-	// developer instructions in AGENTS.md (Codex native loader path). Codex's
-	// cwd is pinned to an AVM-owned workspace, so include the caller cwd as the
-	// user-authorized project root the model should operate on.
-	callerCWD, _ := os.Getwd()
-	instructions := renderInstructions(agent, callerCWD)
+	// developer instructions in AGENTS.md (Codex native loader path).
+	instructions := renderInstructions(agent)
 	plan.Files = append(plan.Files, runtime.ManagedFile{
 		Path:     filepath.Join(boundaryWorkspaceDir(bnd.StateDir), "AGENTS.md"),
 		Mode:     0o600,
@@ -367,7 +364,7 @@ func (d *Driver) Plan(ctx context.Context, agent *model.Agent) (*runtime.Plan, e
 	})
 	plan.Warnings = append(plan.Warnings, model.Warning{
 		Code:    "codex.boundary-workspace",
-		Message: "codex --cd is pinned to " + boundaryWorkspaceDir(bnd.StateDir) + " to keep project-local config and skill discovery inside the boundary; caller cwd is exposed via --add-dir.",
+		Message: "codex --cd is pinned to " + boundaryWorkspaceDir(bnd.StateDir) + " to keep project-local config and skill discovery inside the boundary; a known caller project directory is exposed via --add-dir.",
 	})
 
 	return plan, nil
@@ -503,19 +500,13 @@ func (d *Driver) Boundary(ctx context.Context, agent *model.Agent) (runtime.Boun
 
 // LaunchSpec describes how to spawn codex.
 //
-// Codex on Node-based installs (npm / nvm) starts via a `#!/usr/bin/env node`
-// shebang, so the spawned process needs PATH (and friends) to resolve `node`.
-// process.Runner replaces the child env wholesale when spec.Env is non-empty,
-// so we explicitly inherit the parent process environment first and then
-// override with our per-Agent boundary values.
-//
 // CODEX_HOME and HOME are both isolated because current Codex builds scan
 // CODEX_HOME/skills and $HOME/.agents/skills. The Codex cwd is also pinned to
 // an AVM-owned workspace because Codex uses --cd as the discovery root for
-// project-local config, project skills, repo skills, and AGENTS.md. The caller's
-// real cwd is exposed only as an additional writable root, not as a discovery
-// root.
-func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runtime.Plan) (runtime.LaunchSpec, error) {
+// project-local config, project skills, repo skills, and AGENTS.md. A known
+// caller project dir is exposed only as an additional writable root, not as a
+// discovery root.
+func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runtime.Plan, opts runtime.LaunchOptions) (runtime.LaunchSpec, error) {
 	facts, err := d.Facts(ctx)
 	if err != nil {
 		return runtime.LaunchSpec{}, err
@@ -527,16 +518,14 @@ func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runti
 	if err != nil {
 		return runtime.LaunchSpec{}, err
 	}
-	env := inheritEnviron(os.Environ())
+	env := map[string]string{}
 	for k, v := range bnd.Env {
 		env[k] = v
 	}
 	workspace := boundaryWorkspaceDir(bnd.StateDir)
 	args := []string{"--cd", workspace}
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		if !pathIsSameOrUnder(cwd, bnd.StateDir) {
-			args = append(args, "--add-dir", cwd)
-		}
+	if opts.ProjectDir != "" && !pathIsSameOrUnder(opts.ProjectDir, bnd.StateDir) {
+		args = append(args, "--add-dir", opts.ProjectDir)
 	}
 	return runtime.LaunchSpec{
 		Bin:     facts.BinaryPath,
@@ -545,19 +534,6 @@ func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runti
 		Workdir: workspace,
 		Stdin:   true,
 	}, nil
-}
-
-// inheritEnviron parses an os.Environ() slice into a map.
-func inheritEnviron(parent []string) map[string]string {
-	out := make(map[string]string, len(parent))
-	for _, e := range parent {
-		i := strings.IndexByte(e, '=')
-		if i <= 0 {
-			continue
-		}
-		out[e[:i]] = e[i+1:]
-	}
-	return out
 }
 
 func boundaryWorkspaceDir(boundary string) string {
@@ -697,16 +673,9 @@ func scanMCPFromConfig(path string) []model.GlobalCapability {
 // renderInstructions builds an AGENTS.md body from the Agent's identity
 // and instructions. It is used both for the native instructions slot
 // and for "rendered_as_instructions" overflow (e.g. role).
-func renderInstructions(a *model.Agent, userCWD string) string {
+func renderInstructions(a *model.Agent) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", a.Identity.Name)
-	if userCWD != "" {
-		b.WriteString("## AVM Workspace Boundary\n\n")
-		b.WriteString("Codex is launched from an AVM-managed runtime workspace. ")
-		fmt.Fprintf(&b, "The user-authorized working directory is `%s`.\n\n", userCWD)
-		b.WriteString("Use that directory as the root for user project file operations. ")
-		b.WriteString("Do not treat the runtime workspace as the user's project.\n\n")
-	}
 	if a.Identity.Description != "" {
 		fmt.Fprintf(&b, "%s\n\n", a.Identity.Description)
 	}

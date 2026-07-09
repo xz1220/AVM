@@ -72,7 +72,9 @@ type Boundary struct {
 	SkillRoots []SkillRoot
 }
 
-// LaunchSpec captures how to spawn the runtime.
+// LaunchSpec captures how to spawn the runtime. Env contains only child
+// environment overrides; the process runner merges these values over the
+// parent process environment when spawning.
 type LaunchSpec struct {
 	Bin     string
 	Args    []string

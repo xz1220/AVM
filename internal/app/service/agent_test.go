@@ -17,16 +17,17 @@ import (
 // fakeDriver is a minimal runtime.Driver used by service tests. It does
 // not call into any real binary.
 type fakeDriver struct {
-	name      string
-	plan      *runtime.Plan
-	planErr   error
-	bnd       runtime.Boundary
-	bndErr    error
-	launch    runtime.LaunchSpec
-	launchErr error
-	facts     runtime.Facts
-	factsErr  error
-	globals   []model.GlobalCapability
+	name       string
+	plan       *runtime.Plan
+	planErr    error
+	bnd        runtime.Boundary
+	bndErr     error
+	launch     runtime.LaunchSpec
+	launchErr  error
+	launchOpts runtime.LaunchOptions
+	facts      runtime.Facts
+	factsErr   error
+	globals    []model.GlobalCapability
 	// exports keys "<kind>:<name>" to canned ExportGlobal payloads.
 	// The string body is wrapped in io.NopCloser and returned verbatim.
 	exports map[string]fakeExport
@@ -79,7 +80,8 @@ func (f *fakeDriver) Plan(ctx context.Context, _ *model.Agent) (*runtime.Plan, e
 func (f *fakeDriver) Boundary(ctx context.Context, _ *model.Agent) (runtime.Boundary, error) {
 	return f.bnd, f.bndErr
 }
-func (f *fakeDriver) LaunchSpec(ctx context.Context, _ *model.Agent, _ *runtime.Plan) (runtime.LaunchSpec, error) {
+func (f *fakeDriver) LaunchSpec(ctx context.Context, _ *model.Agent, _ *runtime.Plan, opts runtime.LaunchOptions) (runtime.LaunchSpec, error) {
+	f.launchOpts = opts
 	return f.launch, f.launchErr
 }
 

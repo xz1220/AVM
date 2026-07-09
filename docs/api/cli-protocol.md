@@ -197,7 +197,9 @@ avm run [profile] --runtime <r> --drift keep
 If `profile`, `--runtime`, or `--drift` are omitted, `avm run` resolves
 them from preferences and Agent runtime metadata. `RunPreview` includes
 an optional `resolution` object so callers can show where each value
-came from. When drift exists, `--drift keep` preserves user-updated
+came from. Resolved `RunRequest` objects may include optional
+`project_path`; this is additive and omitted when the caller project is
+unknown. When drift exists, `--drift keep` preserves user-updated
 managed files on disk for this run, while `--drift discard` reapplies
 all planned managed files. `--drift merge` currently fails with
 `DRIFT_MERGE_UNSUPPORTED`.
