@@ -65,6 +65,21 @@ func (l *fakeLog) List(limit int) ([]model.RunRecord, error) {
 	return l.records[len(l.records)-limit:], nil
 }
 
+type fakeSkillSync struct {
+	warnings []model.Warning
+	err      error
+	calls    int
+	agents   []string
+}
+
+func (f *fakeSkillSync) Sync(ctx context.Context, agent *model.Agent) ([]model.Warning, error) {
+	f.calls++
+	if agent != nil {
+		f.agents = append(f.agents, agent.Identity.Name)
+	}
+	return f.warnings, f.err
+}
+
 func defaultPlan() *runtime.Plan {
 	return &runtime.Plan{
 		Files: []runtime.ManagedFile{
@@ -119,36 +134,24 @@ func TestRunner_Preview_HappyPath(t *testing.T) {
 }
 
 func TestRunner_PreviewDoesNotSyncProfileSkills_RunDoes(t *testing.T) {
-	avmHome := t.TempDir()
-	t.Setenv("AVM_HOME", avmHome)
-	t.Setenv("HOME", t.TempDir())
-
 	repo := agentstore.New(t.TempDir())
 	mkAgentInRepo(t, repo, "mbti", []model.RuntimePref{{Runtime: "fake-a"}})
-
-	boundaryA := filepath.Join(avmHome, "boundaries", "mbti", "fake-a")
-	boundaryB := filepath.Join(avmHome, "boundaries", "mbti", "fake-b")
-	writeServiceTestSkill(t, filepath.Join(boundaryA, "skills", "plan"), "# plan a\n")
-	writeServiceTestSkill(t, filepath.Join(boundaryB, "skills", "plan"), "# plan b\n")
 
 	driverA := &fakeDriver{
 		name:   "fake-a",
 		plan:   &runtime.Plan{},
-		bnd:    runtime.Boundary{StateDir: boundaryA, SkillRoots: []runtime.SkillRoot{{Path: filepath.Join(boundaryA, "skills")}}},
+		bnd:    runtime.Boundary{StateDir: "/tmp/avm-state"},
 		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
 	}
-	driverB := &fakeDriver{
-		name:   "fake-b",
-		plan:   &runtime.Plan{},
-		bnd:    runtime.Boundary{StateDir: boundaryB, SkillRoots: []runtime.SkillRoot{{Path: filepath.Join(boundaryB, "skills")}}},
-		launch: runtime.LaunchSpec{Bin: "/usr/bin/true"},
+	sync := &fakeSkillSync{
+		warnings: []model.Warning{{
+			Code:    "profile-skill-conflict",
+			Message: "stub warning",
+		}},
 	}
-	r := NewRunner(repo, registryWith(t, driverA, driverB), &fakeWriter{}, &fakeProcess{}, &fakeLog{}, nil)
+	r := NewRunner(repo, registryWith(t, driverA), &fakeWriter{}, &fakeProcess{}, &fakeLog{}, nil)
+	r.SkillSync = sync
 
-	shared, err := runtime.ProfileSharedSkillsDir("mbti")
-	if err != nil {
-		t.Fatalf("ProfileSharedSkillsDir: %v", err)
-	}
 	pv, err := r.Preview(context.Background(), model.RunRequest{
 		Agent:   "mbti",
 		Runtime: "fake-a",
@@ -156,14 +159,14 @@ func TestRunner_PreviewDoesNotSyncProfileSkills_RunDoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preview: %v", err)
 	}
-	if pv.Boundary.StateDir != boundaryA {
-		t.Fatalf("Boundary.StateDir=%q want %q", pv.Boundary.StateDir, boundaryA)
+	if pv.Boundary.StateDir != "/tmp/avm-state" {
+		t.Fatalf("Boundary.StateDir=%q want /tmp/avm-state", pv.Boundary.StateDir)
 	}
 	if len(pv.Warnings) != 0 {
 		t.Fatalf("preview warnings=%+v, want none", pv.Warnings)
 	}
-	if _, err := os.Stat(shared); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("preview should not create shared skills dir, stat err=%v", err)
+	if sync.calls != 0 {
+		t.Fatalf("preview should not sync skills, got %d calls", sync.calls)
 	}
 
 	res, err := r.Run(context.Background(), model.RunRequest{
@@ -173,8 +176,11 @@ func TestRunner_PreviewDoesNotSyncProfileSkills_RunDoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(shared, "plan", "SKILL.md")); err != nil {
-		t.Fatalf("run should sync shared skill: %v", err)
+	if sync.calls != 1 {
+		t.Fatalf("Run should sync skills once, got %d calls", sync.calls)
+	}
+	if len(sync.agents) != 1 || sync.agents[0] != "mbti" {
+		t.Fatalf("sync agents=%+v", sync.agents)
 	}
 	if !containsWarningCode(res.Preview.Warnings, "profile-skill-conflict") {
 		t.Fatalf("run preview warnings=%+v, want profile-skill-conflict", res.Preview.Warnings)

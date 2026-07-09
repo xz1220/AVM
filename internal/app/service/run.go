@@ -10,7 +10,6 @@ import (
 	"github.com/xz1220/agent-vm/internal/infra/agentstore"
 	"github.com/xz1220/agent-vm/internal/infra/managedfile"
 	"github.com/xz1220/agent-vm/internal/infra/process"
-	"github.com/xz1220/agent-vm/internal/infra/profileskills"
 	"github.com/xz1220/agent-vm/internal/infra/runlog"
 	"github.com/xz1220/agent-vm/internal/runtime"
 )
@@ -36,6 +35,7 @@ type Runner struct {
 	Process          process.Runner
 	Log              runlog.Log
 	BoundaryMigrator BoundaryMigrator
+	SkillSync        SkillSync
 }
 
 func NewRunner(
@@ -299,11 +299,14 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 				map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 		}
 	}
-	syncWarnings, err := profileskills.Sync(ctx, agent, s.Runtimes)
-	if err != nil {
-		return nil, WrapError(CodeIOFailure, err,
-			fmt.Sprintf("profile shared skill sync failed: %v", err),
-			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
+	var syncWarnings []model.Warning
+	if s.SkillSync != nil {
+		syncWarnings, err = s.SkillSync.Sync(ctx, agent)
+		if err != nil {
+			return nil, WrapError(CodeIOFailure, err,
+				fmt.Sprintf("profile shared skill sync failed: %v", err),
+				map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
+		}
 	}
 	plan, err := drv.Plan(ctx, agent)
 	if err != nil {
