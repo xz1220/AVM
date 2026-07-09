@@ -71,8 +71,9 @@ const (
 	CodeRuntimeNotFound       = "RUNTIME_NOT_FOUND"       // Named runtime not registered.
 	CodeRuntimeAmbiguous      = "RUNTIME_AMBIGUOUS"       // Agent has multiple runtimes; --runtime not given.
 	CodeRuntimeMissing        = "RUNTIME_MISSING"         // Agent has no configured runtimes at all.
-	CodeRuntimeBinaryMissing  = "RUNTIME_BINARY_MISSING"  // Driver reports binary not available.
-	CodeRuntimePlanFailure    = "RUNTIME_PLAN_FAILURE"    // Driver.Plan returned an error.
+	CodeRuntimeBinaryMissing  = "RUNTIME_BINARY_MISSING"  // Driver reports binary not available (runtime.ErrBinaryNotAvailable).
+	CodeRuntimePlanFailure    = "RUNTIME_PLAN_FAILURE"    // Driver.Plan or LaunchSpec returned an error.
+	CodeRuntimeProcessFailure = "RUNTIME_PROCESS_FAILURE" // Runtime process spawn/wait failed after a valid launch spec.
 	CodeDriftDetected         = "DRIFT_DETECTED"          // Managed config drift detected; --drift not given.
 	CodeDriftMergeUnsupported = "DRIFT_MERGE_UNSUPPORTED" // --drift merge requested but merge-back is not implemented.
 

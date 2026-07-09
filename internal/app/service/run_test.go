@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -685,4 +686,59 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// TestRunner_Run_LaunchErrorCodes verifies launch-stage failures map to
+// the documented error codes: a driver-reported missing binary is
+// RUNTIME_BINARY_MISSING, any other launch-spec error is
+// RUNTIME_PLAN_FAILURE, and a spawn/wait failure after a valid spec is
+// RUNTIME_PROCESS_FAILURE.
+func TestRunner_Run_LaunchErrorCodes(t *testing.T) {
+	cases := []struct {
+		name      string
+		launchErr error
+		procErr   error
+		wantCode  string
+	}{
+		{
+			name:      "binary missing",
+			launchErr: fmt.Errorf("fake: %w", runtime.ErrBinaryNotAvailable),
+			wantCode:  CodeRuntimeBinaryMissing,
+		},
+		{
+			name:      "other launch spec failure",
+			launchErr: errors.New("fake: bad template"),
+			wantCode:  CodeRuntimePlanFailure,
+		},
+		{
+			name:     "process spawn failure",
+			procErr:  errors.New("fork/exec: boom"),
+			wantCode: CodeRuntimeProcessFailure,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := agentstore.New(t.TempDir())
+			mkAgentInRepo(t, repo, "alpha", []model.RuntimePref{{Runtime: "fake"}})
+			driver := &fakeDriver{
+				name:      "fake",
+				plan:      &runtime.Plan{},
+				bnd:       runtime.Boundary{StateDir: "/tmp/avm-state"},
+				launch:    runtime.LaunchSpec{Bin: "/usr/bin/true"},
+				launchErr: tc.launchErr,
+			}
+			r := NewRunner(repo, registryWith(t, driver), &fakeWriter{}, &fakeProcess{err: tc.procErr}, &fakeLog{}, nil)
+			_, err := r.Run(context.Background(), model.RunRequest{Agent: "alpha"})
+			if err == nil {
+				t.Fatal("want error, got nil")
+			}
+			se := AsError(err)
+			if se == nil {
+				t.Fatalf("not a service error: %v", err)
+			}
+			if se.Code != tc.wantCode {
+				t.Fatalf("code = %s, want %s", se.Code, tc.wantCode)
+			}
+		})
+	}
 }

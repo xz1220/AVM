@@ -1,6 +1,6 @@
 // Command avm is the AVM CLI entry point. It is intentionally tiny:
-// composition lives in app/wire.go; presentation lives in internal/presentation/cli;
-// product rules live in internal/app/service.
+// composition lives in buildDeps below; presentation lives in
+// internal/presentation/cli; product rules live in internal/app/service.
 package main
 
 import (

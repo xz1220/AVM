@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/xz1220/agent-vm/internal/app/model"
@@ -238,17 +239,8 @@ func envKeys(env map[string]string) []string {
 		keys = append(keys, k)
 	}
 	// Stable order for deterministic rendering.
-	sortStrings(keys)
+	sort.Strings(keys)
 	return keys
-}
-
-func sortStrings(s []string) {
-	// Tiny insertion sort to avoid pulling sort import noise; small N.
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j-1] > s[j]; j-- {
-			s[j-1], s[j] = s[j], s[j-1]
-		}
-	}
 }
 
 // Preview renders what `avm run --preview` would do without any writes.
@@ -403,7 +395,11 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 
 	spec, err := drv.LaunchSpec(ctx, agent, plan, runtime.LaunchOptions{ProjectDir: req.ProjectPath})
 	if err != nil {
-		return nil, WrapError(CodeRuntimePlanFailure, err,
+		code := CodeRuntimePlanFailure
+		if errors.Is(err, runtime.ErrBinaryNotAvailable) {
+			code = CodeRuntimeBinaryMissing
+		}
+		return nil, WrapError(code, err,
 			fmt.Sprintf("runtime %q launch spec: %v", rtName, err),
 			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 	}
@@ -432,7 +428,7 @@ func (s *Runner) Run(ctx context.Context, req model.RunRequest) (*model.RunResul
 	}
 
 	if runErr != nil {
-		return nil, WrapError(CodeRuntimeBinaryMissing, runErr,
+		return nil, WrapError(CodeRuntimeProcessFailure, runErr,
 			"runtime process failed: "+runErr.Error(),
 			map[string]any{"runtime": rtName, "agent": agent.Identity.Name})
 	}

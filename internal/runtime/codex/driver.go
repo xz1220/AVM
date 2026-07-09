@@ -512,7 +512,7 @@ func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runti
 		return runtime.LaunchSpec{}, err
 	}
 	if !facts.Available {
-		return runtime.LaunchSpec{}, errors.New("codex: binary not available")
+		return runtime.LaunchSpec{}, fmt.Errorf("codex: %w", runtime.ErrBinaryNotAvailable)
 	}
 	bnd, err := d.Boundary(ctx, agent)
 	if err != nil {

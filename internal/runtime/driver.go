@@ -78,6 +78,12 @@ type Exported struct {
 // surface. Callers can errors.Is against this sentinel.
 var ErrGlobalCapabilityNotFound = errors.New("runtime: global capability not found")
 
+// ErrBinaryNotAvailable is returned (wrapped) by Driver.LaunchSpec when
+// the runtime binary is not installed or not on PATH. The application
+// layer maps it to the RUNTIME_BINARY_MISSING error code; other launch
+// spec failures stay RUNTIME_PLAN_FAILURE.
+var ErrBinaryNotAvailable = errors.New("runtime: binary not available")
+
 // MCPConfigV1 is the canonical AVM MCP capability content. Drivers
 // translate runtime-native MCP definitions into this shape when
 // implementing ExportGlobal; capstore stores the JSON bytes verbatim.

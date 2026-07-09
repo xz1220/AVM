@@ -374,7 +374,7 @@ func (d *Driver) LaunchSpec(ctx context.Context, agent *model.Agent, plan *runti
 		return runtime.LaunchSpec{}, err
 	}
 	if !facts.Available {
-		return runtime.LaunchSpec{}, errors.New("opencode: binary not available")
+		return runtime.LaunchSpec{}, fmt.Errorf("opencode: %w", runtime.ErrBinaryNotAvailable)
 	}
 	bnd, err := d.Boundary(ctx, agent)
 	if err != nil {
