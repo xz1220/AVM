@@ -61,39 +61,37 @@ func (s *PreferenceManager) Use(ctx context.Context, req model.UseProfileRequest
 	if err := requireProjectPath(scope, projectPath); err != nil {
 		return nil, err
 	}
-	prefs, err := s.load()
-	if err != nil {
-		return nil, err
-	}
-	switch scope {
-	case model.PreferenceScopeProject:
-		project := projectPreference(prefs, projectPath)
-		project.ActiveProfile = req.Profile
-		if req.Runtime != "" || req.DriftPolicy != "" {
-			pp := project.Profiles[req.Profile]
-			if req.Runtime != "" {
-				pp.Runtime = req.Runtime
+	if err := s.updatePreferences(func(prefs *model.Preferences) error {
+		switch scope {
+		case model.PreferenceScopeProject:
+			project := projectPreference(prefs, projectPath)
+			project.ActiveProfile = req.Profile
+			if req.Runtime != "" || req.DriftPolicy != "" {
+				pp := project.Profiles[req.Profile]
+				if req.Runtime != "" {
+					pp.Runtime = req.Runtime
+				}
+				if req.DriftPolicy != "" {
+					pp.Drift = req.DriftPolicy
+				}
+				project.Profiles[req.Profile] = pp
 			}
-			if req.DriftPolicy != "" {
-				pp.Drift = req.DriftPolicy
+			prefs.Projects[projectPath] = project
+		default:
+			prefs.ActiveProfile = req.Profile
+			if req.Runtime != "" || req.DriftPolicy != "" {
+				pp := prefs.Profiles[req.Profile]
+				if req.Runtime != "" {
+					pp.Runtime = req.Runtime
+				}
+				if req.DriftPolicy != "" {
+					pp.Drift = req.DriftPolicy
+				}
+				prefs.Profiles[req.Profile] = pp
 			}
-			project.Profiles[req.Profile] = pp
 		}
-		prefs.Projects[projectPath] = project
-	default:
-		prefs.ActiveProfile = req.Profile
-		if req.Runtime != "" || req.DriftPolicy != "" {
-			pp := prefs.Profiles[req.Profile]
-			if req.Runtime != "" {
-				pp.Runtime = req.Runtime
-			}
-			if req.DriftPolicy != "" {
-				pp.Drift = req.DriftPolicy
-			}
-			prefs.Profiles[req.Profile] = pp
-		}
-	}
-	if err := s.save(prefs); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 
@@ -155,36 +153,34 @@ func (s *PreferenceManager) SetDefault(ctx context.Context, req model.SetDefault
 			return nil, err
 		}
 	}
-	prefs, err := s.load()
-	if err != nil {
-		return nil, err
-	}
-	switch req.Field {
-	case model.DefaultsFieldProfile:
-		if req.Profile != "" {
-			return nil, NewError(CodeValidation,
-				"--profile is not valid when setting the active profile",
-				map[string]any{"field": string(req.Field)})
+	if err := s.updatePreferences(func(prefs *model.Preferences) error {
+		switch req.Field {
+		case model.DefaultsFieldProfile:
+			if req.Profile != "" {
+				return NewError(CodeValidation,
+					"--profile is not valid when setting the active profile",
+					map[string]any{"field": string(req.Field)})
+			}
+			if err := s.ensureAgent(req.Value); err != nil {
+				return err
+			}
+			setActiveProfile(prefs, scope, projectPath, req.Value)
+		case model.DefaultsFieldRuntime:
+			if err := s.ensureRuntime(req.Value); err != nil {
+				return err
+			}
+			setRuntimePreference(prefs, scope, projectPath, req.Profile, req.Value)
+		case model.DefaultsFieldDrift:
+			policy := model.DriftPolicy(req.Value)
+			if err := validateDrift(policy); err != nil {
+				return err
+			}
+			setDriftPreference(prefs, scope, projectPath, req.Profile, policy)
+		default:
+			return unknownDefaultField(req.Field)
 		}
-		if err := s.ensureAgent(req.Value); err != nil {
-			return nil, err
-		}
-		setActiveProfile(prefs, scope, projectPath, req.Value)
-	case model.DefaultsFieldRuntime:
-		if err := s.ensureRuntime(req.Value); err != nil {
-			return nil, err
-		}
-		setRuntimePreference(prefs, scope, projectPath, req.Profile, req.Value)
-	case model.DefaultsFieldDrift:
-		policy := model.DriftPolicy(req.Value)
-		if err := validateDrift(policy); err != nil {
-			return nil, err
-		}
-		setDriftPreference(prefs, scope, projectPath, req.Profile, policy)
-	default:
-		return nil, unknownDefaultField(req.Field)
-	}
-	if err := s.save(prefs); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return s.View(ctx, projectPath)
@@ -207,21 +203,19 @@ func (s *PreferenceManager) UnsetDefault(ctx context.Context, req model.UnsetDef
 			return nil, err
 		}
 	}
-	prefs, err := s.load()
-	if err != nil {
-		return nil, err
-	}
-	switch req.Field {
-	case model.DefaultsFieldProfile:
-		setActiveProfile(prefs, scope, projectPath, "")
-	case model.DefaultsFieldRuntime:
-		setRuntimePreference(prefs, scope, projectPath, req.Profile, "")
-	case model.DefaultsFieldDrift:
-		setDriftPreference(prefs, scope, projectPath, req.Profile, "")
-	default:
-		return nil, unknownDefaultField(req.Field)
-	}
-	if err := s.save(prefs); err != nil {
+	if err := s.updatePreferences(func(prefs *model.Preferences) error {
+		switch req.Field {
+		case model.DefaultsFieldProfile:
+			setActiveProfile(prefs, scope, projectPath, "")
+		case model.DefaultsFieldRuntime:
+			setRuntimePreference(prefs, scope, projectPath, req.Profile, "")
+		case model.DefaultsFieldDrift:
+			setDriftPreference(prefs, scope, projectPath, req.Profile, "")
+		default:
+			return unknownDefaultField(req.Field)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return s.View(ctx, projectPath)
@@ -472,15 +466,44 @@ func (s *PreferenceManager) load() (*model.Preferences, error) {
 	return prefs, nil
 }
 
-func (s *PreferenceManager) save(prefs *model.Preferences) error {
+func (s *PreferenceManager) updatePreferences(mutate func(*model.Preferences) error) error {
 	if s.Store == nil {
+		prefs := &model.Preferences{Version: 1, Profiles: map[string]model.ProfilePreference{}, Projects: map[string]model.ProjectPreference{}}
+		ensurePreferenceMaps(prefs)
+		return mutate(prefs)
+	}
+	var mutateErr error
+	err := s.Store.Update(func(prefs *model.Preferences) error {
+		ensurePreferenceMaps(prefs)
+		mutateErr = mutate(prefs)
+		if mutateErr != nil {
+			return mutateErr
+		}
+		ensurePreferenceMaps(prefs)
+		return nil
+	})
+	if err == nil {
 		return nil
 	}
-	ensurePreferenceMaps(prefs)
-	if err := s.Store.Save(prefs); err != nil {
-		return WrapError(CodeIOFailure, err, "save preferences: "+err.Error(), nil)
+	if mutateErr != nil && errors.Is(err, mutateErr) {
+		return err
 	}
-	return nil
+	var updateErr *prefstore.UpdateError
+	if errors.As(err, &updateErr) {
+		cause := updateErr.Unwrap()
+		if cause == nil {
+			cause = err
+		}
+		switch updateErr.Op {
+		case prefstore.UpdateOpLoad:
+			return WrapError(CodeIOFailure, err, "load preferences: "+cause.Error(), nil)
+		case prefstore.UpdateOpSave:
+			return WrapError(CodeIOFailure, err, "save preferences: "+cause.Error(), nil)
+		case prefstore.UpdateOpLock:
+			return WrapError(CodeIOFailure, err, "lock preferences: "+cause.Error(), nil)
+		}
+	}
+	return WrapError(CodeIOFailure, err, "save preferences: "+err.Error(), nil)
 }
 
 func (s *PreferenceManager) storePath() string {
