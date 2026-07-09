@@ -12,6 +12,7 @@ import (
 
 	"github.com/xz1220/agent-vm/internal/app/service"
 	"github.com/xz1220/agent-vm/internal/infra/agentstore"
+	"github.com/xz1220/agent-vm/internal/infra/boundarymigrate"
 	"github.com/xz1220/agent-vm/internal/infra/capstore"
 	"github.com/xz1220/agent-vm/internal/infra/home"
 	"github.com/xz1220/agent-vm/internal/infra/managedfile"
@@ -90,7 +91,7 @@ func buildDeps() (cli.Deps, error) {
 
 	container := service.Container{
 		Agents:       service.NewAgents(agents, registry, caps),
-		Run:          service.NewRunner(agents, registry, writer, proc, log),
+		Run:          service.NewRunner(agents, registry, writer, proc, log, boundarymigrate.Migrator{}),
 		Preferences:  service.NewPreferences(agents, registry, prefs),
 		Packages:     service.NewPackages(agents, caps, pkgs),
 		Capabilities: service.NewCapabilities(caps, registry),
