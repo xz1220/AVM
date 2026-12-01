@@ -22,7 +22,7 @@ test:
 	go test ./...
 
 fmt:
-	gofmt -w ./cmd ./internal
+	gofmt -w ./cmd ./internal ./pkg
 
 vet:
 	go vet ./...

@@ -21,7 +21,7 @@ The durable product objects are:
 | Agent | The user-owned working configuration. It contains identity, instructions, capability references, and runtime preferences. |
 | Capability | A reusable skill or MCP server stored in AVM's capability store and referenced by Agents. |
 | Package | A `.avm.zip` bundle containing Agent YAML files and capability blobs for install/export. |
-| Runtime | A registered execution backend. Current drivers are `codex`, `claude-code`, and `opencode`. |
+| Runtime | A registered execution backend. Current drivers are `codex`, `claude-code`, `opencode`, and `agy`. |
 
 There is no current Environment object, Memory object, active shell profile, or
 manual sync state in the core model. Those ideas existed in older design docs
@@ -45,6 +45,7 @@ effects. `cmd/avm/main.go` is the only composition root.
 
 | Layer | Package(s) | Responsibility |
 | --- | --- | --- |
+| Public SDK | `pkg/avm` | Reusable Go SDK for external hosts: declarative `AgentSpec` YAML load/parse/marshal and `Materialize` for read-only global inheritance plus per-Agent isolated boundary projection across `codex`, `claude-code`, `opencode`, and `agy`. |
 | Presentation | `internal/presentation/cli`, `internal/presentation/render` | Cobra commands, flag/stdin parsing, human and JSON rendering. The Go CLI is non-interactive plumbing; interactive UX belongs outside this layer. |
 | Application model | `internal/app/model` | AVM-stable product types: `Agent`, capability records/candidates, package manifests, run previews/results, diagnostics, request DTOs, and JSON/YAML tags. |
 | Application service | `internal/app/service` | Use-case orchestration: `AgentService`, `RunService`, `PreferenceService`, `PackageService`, `CapabilityService`, `DiagnosticsService`, and `SystemService`. |
@@ -75,7 +76,7 @@ packages.
    `packageio`, `prefstore`, `runlog`, `managedfile`, `boundarymigrate`, and
    `process`.
 3. Build a runtime registry and register `codex.New(caps)`,
-   `claudecode.New(caps)`, and `opencode.New()`.
+   `claudecode.New(caps)`, `opencode.New()`, and `agy.New(caps)`.
 4. Assemble `service.Container`, including `PreferenceService`, and inject the
    preference manager as the run resolver.
 5. Hand a single `cli.Deps` value to `cli.NewRoot`.
@@ -180,9 +181,42 @@ Current registered drivers:
   paths, managed `CLAUDE.md` and settings/auth projection.
 - `opencode`: OpenClaw-style state/config/agent environment variables and
   `agent --local` launch behavior.
+- `agy`: boundary `AGENTS.md` and `skills/<name>/SKILL.md` projection with
+  honest field mappings (`rendered_as_instructions` / `unsupported`) and no
+  synthetic environment variables.
 
 Runtime-specific details should stay in the driver package and, when useful for
 research, in `docs/engineering/runtime-research/`.
+
+## Public SDK (`pkg/avm`)
+
+External Go hosts can embed AVM's declarative Agent model and boundary
+materializer directly without invoking the CLI subprocess by importing
+`github.com/xz1220/agent-vm/pkg/avm`.
+
+- **Declarative config (`AgentSpec`)**: `LoadAgentFile`, `ParseAgentYAML`, and
+  `MarshalAgentYAML` read and write portable `agent.yaml` specs aligned with
+  `internal/app/model.Agent`. Beyond `identity`, `instructions`, `skills`,
+  `mcp`, and `runtimes` (with `model`, `effort`, and `default` hints),
+  `AgentSpec` supports `inherit_global`, `disabled_skills`, `disabled_mcp`, and
+  inline `mcp_servers`.
+- **Default-inherit + per-Agent divergence (`Materialize`)**:
+  `Materialize(ctx, MaterializeOptions{...})` projects an `AgentSpec` into a
+  caller-owned `BoundaryDir` and returns a `*PreparedBoundary` containing
+  normalized runtime name, `Env` overrides, `InstructionsFile`/`InstructionsText`,
+  `SessionsDir`, sorted `EffectiveSkills`/`EffectiveMCP`, `Mappings`, and
+  non-fatal `Warnings`.
+  - When `InheritGlobal` is `true`, `Materialize` performs a strictly read-only
+    scan of the user's global runtime home (`UserHomeDir`, defaulting to
+    `os.UserHomeDir()`), drops entries listed in `DisabledSkills` /
+    `DisabledMCP`, and layers local `<AgentDir>/skills/`, `SkillDirs`, and
+    inline `MCPServers` on top so same-named local definitions override global
+    ones.
+  - When `InheritGlobal` is `false`, no global skills or MCP servers are
+    imported (strict blank-slate mode).
+  - All boundary writes are atomic (`temp -> rename`, with `0600` mode for
+    configs and credentials) and confined within `BoundaryDir`; the user's home
+    directory is never modified.
 
 ## AVM Home Layout
 

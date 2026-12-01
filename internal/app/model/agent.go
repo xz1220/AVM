@@ -27,11 +27,15 @@ var agentNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 // renamed, run, and shared. It captures a stable AVM-owned definition
 // that is independent of any specific runtime's config files.
 type Agent struct {
-	Identity     Identity        `yaml:"identity"           json:"identity"`
-	Instructions Instructions    `yaml:"instructions"       json:"instructions"`
-	Skills       []CapabilityRef `yaml:"skills,omitempty"   json:"skills,omitempty"`
-	MCP          []CapabilityRef `yaml:"mcp,omitempty"      json:"mcp,omitempty"`
-	Runtimes     []RuntimePref   `yaml:"runtimes,omitempty" json:"runtimes,omitempty"`
+	Identity       Identity        `yaml:"identity"                  json:"identity"`
+	Instructions   Instructions    `yaml:"instructions"              json:"instructions"`
+	InheritGlobal  bool            `yaml:"inherit_global,omitempty"  json:"inherit_global,omitempty"`
+	Skills         []CapabilityRef `yaml:"skills,omitempty"          json:"skills,omitempty"`
+	DisabledSkills []string        `yaml:"disabled_skills,omitempty" json:"disabled_skills,omitempty"`
+	MCP            []CapabilityRef `yaml:"mcp,omitempty"             json:"mcp,omitempty"`
+	MCPServers     []MCPServerSpec `yaml:"mcp_servers,omitempty"     json:"mcp_servers,omitempty"`
+	DisabledMCP    []string        `yaml:"disabled_mcp,omitempty"    json:"disabled_mcp,omitempty"`
+	Runtimes       []RuntimePref   `yaml:"runtimes,omitempty"        json:"runtimes,omitempty"`
 }
 
 // Identity is the user-facing identity of the Agent.
@@ -56,11 +60,22 @@ type CapabilityRef struct {
 	Kind CapabilityKind `yaml:"kind" json:"kind"`
 }
 
+// MCPServerSpec declares an MCP server inline in an Agent definition.
+type MCPServerSpec struct {
+	Name    string            `yaml:"name"              json:"name"`
+	Command string            `yaml:"command,omitempty" json:"command,omitempty"`
+	Args    []string          `yaml:"args,omitempty"    json:"args,omitempty"`
+	Env     map[string]string `yaml:"env,omitempty"     json:"env,omitempty"`
+	Extra   map[string]any    `yaml:"extra,omitempty"   json:"extra,omitempty"`
+}
+
 // RuntimePref expresses which runtimes an Agent is intended to run on
 // and the AVM-level preferences for each. It is not the runtime's own
 // config — it is the AVM-side intent that drives adapter mapping.
 type RuntimePref struct {
 	Runtime string `yaml:"runtime"           json:"runtime"`
+	Model   string `yaml:"model,omitempty"   json:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty"  json:"effort,omitempty"`
 	Default bool   `yaml:"default,omitempty" json:"default,omitempty"`
 }
 

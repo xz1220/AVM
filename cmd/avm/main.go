@@ -22,6 +22,7 @@ import (
 	"github.com/xz1220/agent-vm/internal/infra/runlog"
 	"github.com/xz1220/agent-vm/internal/presentation/cli"
 	"github.com/xz1220/agent-vm/internal/runtime"
+	"github.com/xz1220/agent-vm/internal/runtime/agy"
 	"github.com/xz1220/agent-vm/internal/runtime/claudecode"
 	"github.com/xz1220/agent-vm/internal/runtime/codex"
 	"github.com/xz1220/agent-vm/internal/runtime/opencode"
@@ -78,6 +79,7 @@ func buildDeps() (cli.Deps, error) {
 		codex.New(caps),
 		claudecode.New(caps),
 		opencode.New(),
+		agy.New(caps),
 	} {
 		if err := registry.Register(d); err != nil {
 			return cli.Deps{}, fmt.Errorf("register %s: %w", d.Name(), err)
