@@ -1,6 +1,7 @@
 package avm
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -854,5 +855,107 @@ func TestMaterialize_ClaudeIndependentEvolutionAndEdgeCases(t *testing.T) {
 		t.Errorf("expected error for MCPServerSpec with empty Name")
 	}
 
+	assertDirUnchanged(t, fakeHome, homeBefore)
+}
+
+func TestMaterialize_SkipsHeavySkillDirsAndIncrementalSync(t *testing.T) {
+	fakeHome := t.TempDir()
+	skillRoot := filepath.Join(fakeHome, ".codex", "skills", "heavy-skill")
+
+	// Valid skill files that MUST be projected.
+	mustWriteFile(t, filepath.Join(skillRoot, "SKILL.md"), []byte("# v1\n"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, "scripts", "run.sh"), []byte("#!/bin/sh\necho ok\n"), 0o755)
+	// Large regular asset (> 64 KiB) to verify metadata-based incremental skip.
+	largePayload := bytes.Repeat([]byte("A"), 96*1024)
+	largeSrc := filepath.Join(skillRoot, "references", "large.bin")
+	mustWriteFile(t, largeSrc, largePayload, 0o644)
+
+	// Heavy virtualenv / dependency / cache / VCS subdirs that MUST be skipped.
+	mustWriteFile(t, filepath.Join(skillRoot, ".venv312", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, ".venv312", "lib", "pkg.py"), []byte("print(1)\n"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, "custom-py-env", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, "custom-py-env", "lib", "pkg.py"), []byte("print(2)\n"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, "node_modules", "leftpad", "index.js"), []byte("module.exports={}\n"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, "__pycache__", "mod.pyc"), []byte("pyc"), 0o644)
+	mustWriteFile(t, filepath.Join(skillRoot, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+
+	boundaryDir := filepath.Join(t.TempDir(), "bots", "bot-fast", "boundaries", "codex")
+	// Pre-seed stale .venv312 inside boundary to confirm pruneStaleFiles cleans up legacy copies.
+	mustWriteFile(t, filepath.Join(boundaryDir, "skills", "heavy-skill", ".venv312", "stale.py"), []byte("old"), 0o644)
+
+	homeBefore := snapshotDir(t, fakeHome)
+	opts := MaterializeOptions{
+		Runtime:      "codex",
+		BoundaryDir:  boundaryDir,
+		UserHomeDir:  fakeHome,
+		SkipAuthCopy: true,
+		Agent: AgentSpec{
+			Identity:      Identity{Name: "bot-fast"},
+			InheritGlobal: true,
+		},
+	}
+
+	res1, err := Materialize(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("first Materialize: %v", err)
+	}
+	if !reflect.DeepEqual(res1.EffectiveSkills, []string{"heavy-skill"}) {
+		t.Fatalf("EffectiveSkills = %v", res1.EffectiveSkills)
+	}
+
+	dstSkill := filepath.Join(boundaryDir, "skills", "heavy-skill")
+	if got, err := os.ReadFile(filepath.Join(dstSkill, "SKILL.md")); err != nil || string(got) != "# v1\n" {
+		t.Fatalf("SKILL.md = %q, err=%v", got, err)
+	}
+	if info, err := os.Stat(filepath.Join(dstSkill, "scripts", "run.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("scripts/run.sh missing or non-executable: info=%v err=%v", info, err)
+	}
+	largeDst := filepath.Join(dstSkill, "references", "large.bin")
+	largeStat1, err := os.Stat(largeDst)
+	if err != nil || largeStat1.Size() != int64(len(largePayload)) {
+		t.Fatalf("large.bin stat=%v err=%v", largeStat1, err)
+	}
+
+	for _, skipped := range []string{".venv312", "custom-py-env", "node_modules", "__pycache__", ".git"} {
+		if _, err := os.Lstat(filepath.Join(dstSkill, skipped)); !os.IsNotExist(err) {
+			t.Errorf("expected heavy subdir %q to be skipped/pruned, lstat err=%v", skipped, err)
+		}
+	}
+
+	// Second Materialize with unchanged source must skip rewriting unchanged files.
+	skillDstPath := filepath.Join(dstSkill, "SKILL.md")
+	beforeSkillStat, err := os.Lstat(skillDstPath)
+	if err != nil {
+		t.Fatalf("lstat SKILL.md before second Materialize: %v", err)
+	}
+	if _, err := Materialize(context.Background(), opts); err != nil {
+		t.Fatalf("second Materialize: %v", err)
+	}
+	afterSkillStat, err := os.Lstat(skillDstPath)
+	if err != nil {
+		t.Fatalf("lstat SKILL.md after second Materialize: %v", err)
+	}
+	if !os.SameFile(beforeSkillStat, afterSkillStat) {
+		t.Errorf("expected unchanged SKILL.md to skip rewrite (same inode)")
+	}
+	largeStat2, err := os.Lstat(largeDst)
+	if err != nil {
+		t.Fatalf("lstat large.bin after second Materialize: %v", err)
+	}
+	if !os.SameFile(largeStat1, largeStat2) {
+		t.Errorf("expected unchanged large.bin to skip rewrite (same inode)")
+	}
+
+	// Equal-length edit to SKILL.md must still propagate immediately.
+	mustWriteFile(t, filepath.Join(skillRoot, "SKILL.md"), []byte("# v2\n"), 0o644)
+	if _, err := Materialize(context.Background(), opts); err != nil {
+		t.Fatalf("third Materialize after equal-length edit: %v", err)
+	}
+	if got, err := os.ReadFile(skillDstPath); err != nil || string(got) != "# v2\n" {
+		t.Fatalf("updated SKILL.md = %q, want # v2\\n (err=%v)", got, err)
+	}
+
+	// Restore SKILL.md before verifying fakeHome was never mutated by Materialize itself.
+	mustWriteFile(t, filepath.Join(skillRoot, "SKILL.md"), []byte("# v1\n"), 0o644)
 	assertDirUnchanged(t, fakeHome, homeBefore)
 }

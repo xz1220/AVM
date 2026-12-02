@@ -88,6 +88,40 @@ func TestCopySkillDir_PreservesExistingDestination(t *testing.T) {
 	}
 }
 
+func TestCopySkillDir_SkipsVenvAndCacheDirs(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	dst := filepath.Join(root, "dst")
+	writeSkill(t, src, "# plan\n")
+	for _, rel := range []string{
+		filepath.Join(".venv312", "pyvenv.cfg"),
+		filepath.Join(".venv312", "lib", "x.py"),
+		filepath.Join("myenv", "pyvenv.cfg"),
+		filepath.Join("node_modules", "pkg", "index.js"),
+		filepath.Join("__pycache__", "a.pyc"),
+		filepath.Join(".git", "HEAD"),
+	} {
+		full := filepath.Join(src, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+	if err := CopySkillDir(src, dst); err != nil {
+		t.Fatalf("CopySkillDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "SKILL.md")); err != nil {
+		t.Fatalf("missing SKILL.md: %v", err)
+	}
+	for _, dir := range []string{".venv312", "myenv", "node_modules", "__pycache__", ".git"} {
+		if _, err := os.Lstat(filepath.Join(dst, dir)); !os.IsNotExist(err) {
+			t.Fatalf("expected %q skipped, err=%v", dir, err)
+		}
+	}
+}
+
 func writeSkill(t *testing.T, dir, body string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

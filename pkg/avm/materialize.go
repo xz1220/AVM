@@ -1136,6 +1136,79 @@ func syncSkillsDir(ctx context.Context, boundaryDir, skillsDestDir string, skill
 	return nil
 }
 
+const smallSkillFileCompareLimit = 64 * 1024
+
+var skippedSkillSubdirs = map[string]struct{}{
+	".git":          {},
+	"node_modules":  {},
+	"__pycache__":   {},
+	".pytest_cache": {},
+	".mypy_cache":   {},
+	".ruff_cache":   {},
+	".tox":          {},
+	".nox":          {},
+	".venv":         {},
+	"venv":          {},
+	".cache":        {},
+	".parcel-cache": {},
+	".next":         {},
+	".nuxt":         {},
+}
+
+func shouldSkipSkillSubdir(dirPath, name string) bool {
+	lower := strings.ToLower(name)
+	if _, ok := skippedSkillSubdirs[lower]; ok {
+		return true
+	}
+	if strings.HasPrefix(lower, ".venv") {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dirPath, "pyvenv.cfg")); err == nil {
+		return true
+	}
+	return false
+}
+
+func writeSkillFileFast(boundaryDir, targetPath string, data []byte, mode fs.FileMode, modTime time.Time) error {
+	if err := fsutil.EnsureWithin(boundaryDir, targetPath); err != nil {
+		return fmt.Errorf("avm: refused write outside boundary %q: %w", boundaryDir, err)
+	}
+	dir := filepath.Dir(targetPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(targetPath)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	cleanup = false
+	if !modTime.IsZero() {
+		_ = os.Chtimes(targetPath, modTime, modTime)
+	}
+	return nil
+}
+
 func copySkillDirAtomically(ctx context.Context, boundaryDir, srcDir, dstDir string, desiredFiles map[string]struct{}) error {
 	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1156,6 +1229,9 @@ func copySkillDirAtomically(ctx context.Context, boundaryDir, srcDir, dstDir str
 			return nil
 		}
 		if d.IsDir() {
+			if shouldSkipSkillSubdir(path, d.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		info, err := d.Info()
@@ -1165,10 +1241,6 @@ func copySkillDirAtomically(ctx context.Context, boundaryDir, srcDir, dstDir str
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		body, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
 		mode := info.Mode().Perm()
 		if mode == 0 {
 			mode = 0o644
@@ -1177,7 +1249,30 @@ func copySkillDirAtomically(ctx context.Context, boundaryDir, srcDir, dstDir str
 		if err := fsutil.EnsureWithin(dstDir, target); err != nil {
 			return err
 		}
-		if err := writeBoundaryFile(boundaryDir, target, body, mode); err != nil {
+
+		dstInfo, statErr := os.Lstat(target)
+		dstMatchesMeta := statErr == nil &&
+			dstInfo.Mode().IsRegular() &&
+			dstInfo.Mode().Perm() == mode &&
+			dstInfo.Size() == info.Size()
+
+		if info.Size() > smallSkillFileCompareLimit && dstMatchesMeta && dstInfo.ModTime().Equal(info.ModTime()) {
+			desiredFiles[filepath.ToSlash(rel)] = struct{}{}
+			return nil
+		}
+
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if dstMatchesMeta && info.Size() <= smallSkillFileCompareLimit {
+			if existing, rerr := os.ReadFile(target); rerr == nil && bytes.Equal(existing, body) {
+				desiredFiles[filepath.ToSlash(rel)] = struct{}{}
+				return nil
+			}
+		}
+
+		if err := writeSkillFileFast(boundaryDir, target, body, mode, info.ModTime()); err != nil {
 			return err
 		}
 		desiredFiles[filepath.ToSlash(rel)] = struct{}{}

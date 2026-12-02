@@ -8,9 +8,41 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/xz1220/agent-vm/internal/infra/fsutil"
 )
+
+var skippedSkillSubdirs = map[string]struct{}{
+	".git":          {},
+	"node_modules":  {},
+	"__pycache__":   {},
+	".pytest_cache": {},
+	".mypy_cache":   {},
+	".ruff_cache":   {},
+	".tox":          {},
+	".nox":          {},
+	".venv":         {},
+	"venv":          {},
+	".cache":        {},
+	".parcel-cache": {},
+	".next":         {},
+	".nuxt":         {},
+}
+
+func shouldSkipSkillSubdir(dirPath, name string) bool {
+	lower := strings.ToLower(name)
+	if _, ok := skippedSkillSubdirs[lower]; ok {
+		return true
+	}
+	if strings.HasPrefix(lower, ".venv") {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dirPath, "pyvenv.cfg")); err == nil {
+		return true
+	}
+	return false
+}
 
 // SameSkillManifest reports whether two skill directories have byte-identical
 // SKILL.md manifests.
@@ -88,6 +120,9 @@ func copyDirContents(src, dst string) error {
 			return err
 		}
 		if d.IsDir() {
+			if shouldSkipSkillSubdir(path, d.Name()) {
+				return filepath.SkipDir
+			}
 			mode := info.Mode().Perm()
 			if mode == 0 {
 				mode = 0o755
