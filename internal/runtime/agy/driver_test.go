@@ -3,10 +3,12 @@ package agy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,6 +47,15 @@ func TestFacts_BinaryMissingAndPresent(t *testing.T) {
 	if !f.Available || f.BinaryPath != bin || !strings.Contains(f.Version, "0.9.0") {
 		t.Fatalf("unexpected facts: %+v", f)
 	}
+	wantCaps := []string{"instructions", "skills", "mcp", "plugins"}
+	if !reflect.DeepEqual(f.Capabilities, wantCaps) {
+		t.Fatalf("Capabilities = %v, want %v", f.Capabilities, wantCaps)
+	}
+	for _, r := range f.Risks {
+		if r.Code == "agy.mcp-unsupported" {
+			t.Fatalf("unexpected deprecated risk agy.mcp-unsupported in %+v", f.Risks)
+		}
+	}
 }
 
 func TestBoundary_NoSyntheticEnv(t *testing.T) {
@@ -62,9 +73,13 @@ func TestBoundary_NoSyntheticEnv(t *testing.T) {
 	if len(b.Env) != 0 {
 		t.Fatalf("expected empty Env for agy, got %+v", b.Env)
 	}
+	wantSkillRoot := filepath.Join(want, ".agents", "plugins", "demo", "skills")
+	if len(b.SkillRoots) != 1 || b.SkillRoots[0].Path != wantSkillRoot {
+		t.Fatalf("SkillRoots=%+v want [%s]", b.SkillRoots, wantSkillRoot)
+	}
 }
 
-func TestPlan_MappingsAndSkills(t *testing.T) {
+func TestPlan_MappingsPluginLayoutAndNativeMCP(t *testing.T) {
 	avmHome := t.TempDir()
 	t.Setenv("AVM_HOME", avmHome)
 
@@ -77,14 +92,35 @@ func TestPlan_MappingsAndSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add skill: %v", err)
 	}
+	mcpPayload, _ := json.Marshal(runtime.MCPConfigV1{
+		Kind:    string(model.CapabilityKindMCP),
+		Name:    "cap-mcp",
+		Command: "cap-mcp-bin",
+		Args:    []string{"serve"},
+	})
+	mcpID, err := caps.Add(model.CapabilityRecord{
+		Kind:   model.CapabilityKindMCP,
+		Name:   "cap-mcp",
+		Format: model.PayloadFormatMCPConfigV1,
+	}, bytes.NewReader(mcpPayload))
+	if err != nil {
+		t.Fatalf("add mcp: %v", err)
+	}
 
 	d := New(caps)
 	plan, err := d.Plan(context.Background(), &model.Agent{
 		Identity:     model.Identity{Name: "demo", Description: "desc", Role: "lead"},
 		Instructions: model.Instructions{System: "plan well"},
 		Skills:       []model.CapabilityRef{{ID: skillID, Kind: model.CapabilityKindSkill}},
-		MCPServers:   []model.MCPServerSpec{{Name: "gh", Command: "npx"}},
-		Runtimes:     []model.RuntimePref{{Runtime: Name, Default: true}},
+		MCP:          []model.CapabilityRef{{ID: mcpID, Kind: model.CapabilityKindMCP}},
+		MCPServers: []model.MCPServerSpec{
+			{
+				Name:    "gh",
+				Command: "npx",
+				Extra:   map[string]any{"type": "stdio"},
+			},
+		},
+		Runtimes: []model.RuntimePref{{Runtime: Name, Default: true}},
 	})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -100,7 +136,7 @@ func TestPlan_MappingsAndSkills(t *testing.T) {
 		"identity.role":        model.MappingRenderedAsInstructions,
 		"instructions":         model.MappingNative,
 		"skills":               model.MappingNative,
-		"mcp":                  model.MappingUnsupported,
+		"mcp":                  model.MappingNative,
 		"runtimes":             model.MappingIgnored,
 	}
 	for k, w := range want {
@@ -108,17 +144,37 @@ func TestPlan_MappingsAndSkills(t *testing.T) {
 			t.Errorf("mapping[%q]=%q want %q", k, got[k], w)
 		}
 	}
+	for _, w := range plan.Warnings {
+		if w.Code == "agy.mcp-unsupported" {
+			t.Errorf("unexpected deprecated warning agy.mcp-unsupported: %+v", w)
+		}
+	}
 
-	bnd := filepath.Join(avmHome, "boundaries", "demo", Name)
+	pluginDir := filepath.Join(avmHome, "boundaries", "demo", Name, ".agents", "plugins", "demo")
 	files := map[string]string{}
 	for _, f := range plan.Files {
 		files[f.Path] = string(f.Contents)
 	}
-	if !strings.Contains(files[filepath.Join(bnd, "AGENTS.md")], "plan well") {
-		t.Fatalf("missing AGENTS.md content: %+v", files)
+	if !strings.Contains(files[filepath.Join(pluginDir, "plugin.json")], `"name": "demo"`) {
+		t.Fatalf("missing plugin.json content: %+v", files)
 	}
-	if files[filepath.Join(bnd, "skills", "planner", "SKILL.md")] != "# planner\n" {
+	if !strings.Contains(files[filepath.Join(pluginDir, "rules", "AGENTS.md")], "plan well") {
+		t.Fatalf("missing rules/AGENTS.md content: %+v", files)
+	}
+	if files[filepath.Join(pluginDir, "skills", "planner", "SKILL.md")] != "# planner\n" {
 		t.Fatalf("missing planner skill file: %+v", files)
+	}
+	var mcpDoc struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(files[filepath.Join(pluginDir, "mcp_config.json")]), &mcpDoc); err != nil {
+		t.Fatalf("unmarshal mcp_config.json: %v", err)
+	}
+	if mcpDoc.MCPServers["cap-mcp"]["command"] != "cap-mcp-bin" || mcpDoc.MCPServers["gh"]["command"] != "npx" {
+		t.Fatalf("unexpected mcp_config.json servers: %+v", mcpDoc.MCPServers)
+	}
+	if _, hasType := mcpDoc.MCPServers["gh"]["type"]; hasType {
+		t.Errorf("expected native mcp_config.json to omit \"type\" field: %+v", mcpDoc.MCPServers["gh"])
 	}
 }
 
@@ -133,19 +189,30 @@ func TestDiscoverAndExportGlobal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
 		t.Fatalf("write SKILL.md: %v", err)
 	}
+	mcpConfigDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(mcpConfigDir, 0o755); err != nil {
+		t.Fatalf("mkdir mcp config: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(mcpConfigDir, "mcp_config.json"),
+		[]byte(`{"mcpServers":{"demo-mcp":{"command":"demo-bin","args":["--stdio"]}}}`),
+		0o600,
+	); err != nil {
+		t.Fatalf("write mcp_config.json: %v", err)
+	}
 
 	d := New(nil)
 	got, err := d.DiscoverGlobal(context.Background())
 	if err != nil {
 		t.Fatalf("DiscoverGlobal: %v", err)
 	}
-	if len(got) != 1 || got[0].Name != "hello" || got[0].Version != "2.0" {
-		t.Fatalf("unexpected DiscoverGlobal: %+v", got)
+	if len(got) != 2 {
+		t.Fatalf("unexpected DiscoverGlobal count: %+v", got)
 	}
 
 	exp, err := d.ExportGlobal(context.Background(), model.CapabilityKindSkill, "hello")
 	if err != nil {
-		t.Fatalf("ExportGlobal: %v", err)
+		t.Fatalf("ExportGlobal skill: %v", err)
 	}
 	raw, err := io.ReadAll(exp.Content)
 	exp.Content.Close()
@@ -153,14 +220,25 @@ func TestDiscoverAndExportGlobal(t *testing.T) {
 		t.Fatalf("exported content=%q err=%v", string(raw), err)
 	}
 
-	_, err = d.ExportGlobal(context.Background(), model.CapabilityKindMCP, "any")
+	mcpExp, err := d.ExportGlobal(context.Background(), model.CapabilityKindMCP, "demo-mcp")
+	if err != nil {
+		t.Fatalf("ExportGlobal mcp: %v", err)
+	}
+	mcpRaw, err := io.ReadAll(mcpExp.Content)
+	mcpExp.Content.Close()
+	if err != nil || !strings.Contains(string(mcpRaw), `"demo-bin"`) {
+		t.Fatalf("exported mcp=%q err=%v", string(mcpRaw), err)
+	}
+
+	_, err = d.ExportGlobal(context.Background(), model.CapabilityKindMCP, "missing-mcp")
 	if !errors.Is(err, runtime.ErrGlobalCapabilityNotFound) {
-		t.Fatalf("expected ErrGlobalCapabilityNotFound for MCP, got %v", err)
+		t.Fatalf("expected ErrGlobalCapabilityNotFound for missing MCP, got %v", err)
 	}
 }
 
 func TestLaunchSpec(t *testing.T) {
-	t.Setenv("AVM_HOME", t.TempDir())
+	avmHome := t.TempDir()
+	t.Setenv("AVM_HOME", avmHome)
 	t.Setenv("PATH", "/nonexistent")
 	d := New(nil)
 	a := &model.Agent{Identity: model.Identity{Name: "demo"}}
@@ -179,7 +257,9 @@ func TestLaunchSpec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LaunchSpec: %v", err)
 	}
-	if spec.Bin != bin || spec.Workdir != proj || len(spec.Env) != 0 || !spec.Stdin {
-		t.Fatalf("unexpected LaunchSpec: %+v", spec)
+	wantBoundary := filepath.Join(avmHome, "boundaries", "demo", Name)
+	wantArgs := []string{"--add-dir", wantBoundary}
+	if spec.Bin != bin || spec.Workdir != proj || len(spec.Env) != 0 || !spec.Stdin || !reflect.DeepEqual(spec.Args, wantArgs) {
+		t.Fatalf("unexpected LaunchSpec: %+v (wantArgs=%v)", spec, wantArgs)
 	}
 }

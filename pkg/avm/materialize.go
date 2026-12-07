@@ -66,6 +66,9 @@ type PreparedBoundary struct {
 	// Env holds the child process environment overrides required to point the
 	// runtime at this isolated boundary.
 	Env map[string]string
+	// LaunchArgs holds runtime CLI arguments required to activate this
+	// isolated boundary (for example ["--add-dir", StateDir] for agy).
+	LaunchArgs []string
 	// InstructionsFile is the absolute path of the materialized instructions
 	// file inside StateDir (for example workspace/AGENTS.md or CLAUDE.md).
 	InstructionsFile string
@@ -630,54 +633,89 @@ func materializeAGY(m materializeContext) (*PreparedBoundary, error) {
 
 	warnings := append([]string(nil), m.warnings...)
 
-	// 1. AGENTS.md at BoundaryDir root
-	instrPath := filepath.Join(m.boundaryDir, "AGENTS.md")
-	if err := writeBoundaryFile(m.boundaryDir, instrPath, []byte(m.instructionsText), 0o600); err != nil {
-		return nil, fmt.Errorf("avm: agy write AGENTS.md: %w", err)
+	pluginDirName := sanitizePluginDirName(m.opts.Agent.Identity.Name)
+	displayName := strings.TrimSpace(m.opts.Agent.Identity.Name)
+	if !isSafePluginName(displayName) {
+		displayName = pluginDirName
 	}
 
-	// 2. skills/<name>/SKILL.md (+ helper files)
-	if err := syncSkillsDir(m.ctx, m.boundaryDir, filepath.Join(m.boundaryDir, "skills"), m.skillsByName, m.effectiveSkills); err != nil {
+	pluginsRoot := filepath.Join(m.boundaryDir, ".agents", "plugins")
+	pluginDir := filepath.Join(pluginsRoot, pluginDirName)
+
+	// Remove stale sibling plugin directories or legacy pre-plugin boundary artifacts.
+	if err := pruneAGYStaleBoundaryArtifacts(m.boundaryDir, pluginsRoot, pluginDirName); err != nil {
+		return nil, fmt.Errorf("avm: agy prune stale boundary files: %w", err)
+	}
+
+	// 1. .agents/plugins/<name>/plugin.json
+	manifestBytes, err := renderAGYPluginManifest(displayName, m.opts.Agent.Identity.Description)
+	if err != nil {
+		return nil, fmt.Errorf("avm: agy render plugin.json: %w", err)
+	}
+	if err := writeBoundaryFile(m.boundaryDir, filepath.Join(pluginDir, "plugin.json"), manifestBytes, 0o600); err != nil {
+		return nil, fmt.Errorf("avm: agy write plugin.json: %w", err)
+	}
+
+	// 2. .agents/plugins/<name>/rules/AGENTS.md
+	instrPath := filepath.Join(pluginDir, "rules", "AGENTS.md")
+	if err := writeBoundaryFile(m.boundaryDir, instrPath, []byte(m.instructionsText), 0o600); err != nil {
+		return nil, fmt.Errorf("avm: agy write rules/AGENTS.md: %w", err)
+	}
+
+	// 3. .agents/plugins/<name>/mcp_config.json
+	mcpBytes, err := renderAGYMCPConfigJSON(m.effectiveMCPs)
+	if err != nil {
+		return nil, fmt.Errorf("avm: agy render mcp_config.json: %w", err)
+	}
+	if err := writeBoundaryFile(m.boundaryDir, filepath.Join(pluginDir, "mcp_config.json"), mcpBytes, 0o600); err != nil {
+		return nil, fmt.Errorf("avm: agy write mcp_config.json: %w", err)
+	}
+
+	// 4. .agents/plugins/<name>/skills/<skill>/SKILL.md (+ helper files)
+	skillsDir := filepath.Join(pluginDir, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		return nil, fmt.Errorf("avm: agy create skills dir: %w", err)
+	}
+	if err := syncSkillsDir(m.ctx, m.boundaryDir, skillsDir, m.skillsByName, m.effectiveSkills); err != nil {
 		return nil, fmt.Errorf("avm: agy sync skills: %w", err)
 	}
 
 	mappings := []FieldMapping{
-		{Field: "identity.name", Status: MappingNative, Note: "rendered into AGENTS.md heading"},
-		{Field: "identity.description", Status: MappingNative, Note: "rendered into AGENTS.md preface"},
+		{Field: "identity.name", Status: MappingNative, Note: "rendered into plugin.json and rules/AGENTS.md heading"},
+		{Field: "identity.description", Status: MappingNative, Note: "rendered into plugin.json description and rules/AGENTS.md preface"},
 	}
 	if m.opts.Agent.Identity.Role != "" {
 		mappings = append(mappings, FieldMapping{
 			Field:  "identity.role",
 			Status: MappingRenderedAsInstructions,
-			Note:   "agy has no native role slot; role text concatenated into AGENTS.md.",
+			Note:   "agy has no native role slot; role text concatenated into rules/AGENTS.md.",
 		})
 	}
 	mappings = append(mappings, FieldMapping{
 		Field:  "instructions",
 		Status: MappingNative,
-		Note:   "written to <boundary>/AGENTS.md",
+		Note:   "written to <boundary>/.agents/plugins/<name>/rules/AGENTS.md",
 	})
 	if m.opts.Agent.InheritGlobal {
 		mappings = append(mappings, FieldMapping{
 			Field:  "inherit_global",
 			Status: MappingNative,
-			Note:   "read-only global agent skills merged into boundary.",
+			Note:   "read-only global AGY skills and MCP servers merged into boundary.",
 		})
 	}
 	if len(m.effectiveSkills) > 0 || len(m.opts.Agent.Skills) > 0 || len(m.opts.Agent.DisabledSkills) > 0 {
 		mappings = append(mappings, FieldMapping{
 			Field:  "skills",
 			Status: MappingNative,
-			Note:   "materialized under <boundary>/skills/<name>/SKILL.md.",
+			Note:   "materialized under <boundary>/.agents/plugins/<name>/skills/<skill>/SKILL.md.",
 		})
 	}
-	if len(m.effectiveMCPNames) > 0 || len(m.opts.Agent.MCP) > 0 || len(m.opts.Agent.MCPServers) > 0 {
+	if len(m.effectiveMCPNames) > 0 || len(m.opts.Agent.MCP) > 0 || len(m.opts.Agent.MCPServers) > 0 || len(m.opts.Agent.DisabledMCP) > 0 {
 		mappings = append(mappings, FieldMapping{
 			Field:  "mcp",
-			Status: MappingUnsupported,
-			Note:   "agy does not support boundary-scoped MCP injection via environment variables; MCP servers are not written into the boundary.",
+			Status: MappingNative,
+			Note:   "rendered into <boundary>/.agents/plugins/<name>/mcp_config.json mcpServers.",
 		})
-		warnings = append(warnings, "agy runtime does not support isolated boundary MCP configuration; declared MCP servers were not injected")
 	}
 	if len(m.opts.Agent.Runtimes) > 0 {
 		mappings = append(mappings, FieldMapping{
@@ -687,20 +725,78 @@ func materializeAGY(m materializeContext) (*PreparedBoundary, error) {
 		})
 	}
 
-	// AGY does not recognize a boundary home env var; intentionally return an
-	// empty Env map rather than inventing synthetic variables.
+	// AGY does not recognize a boundary home env var; return empty Env and
+	// mount the boundary directory via --add-dir.
 	return &PreparedBoundary{
 		Runtime:          RuntimeAGY,
 		StateDir:         m.boundaryDir,
 		Env:              map[string]string{},
+		LaunchArgs:       []string{"--add-dir", m.boundaryDir},
 		InstructionsFile: instrPath,
 		InstructionsText: m.instructionsText,
 		SessionsDir:      "",
 		EffectiveSkills:  m.effectiveSkills,
-		EffectiveMCP:     nil,
+		EffectiveMCP:     m.effectiveMCPNames,
 		Mappings:         mappings,
 		Warnings:         warnings,
 	}, nil
+}
+
+func pruneAGYStaleBoundaryArtifacts(boundaryDir, pluginsRoot, keepPluginDirName string) error {
+	for _, legacyRel := range []string{"AGENTS.md", "skills"} {
+		legacyPath := filepath.Join(boundaryDir, legacyRel)
+		if err := fsutil.EnsureWithin(boundaryDir, legacyPath); err == nil {
+			_ = os.RemoveAll(legacyPath)
+		}
+	}
+	entries, err := os.ReadDir(pluginsRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == keepPluginDirName || strings.HasPrefix(name, ".") {
+			continue
+		}
+		stalePath := filepath.Join(pluginsRoot, name)
+		if err := fsutil.EnsureWithin(pluginsRoot, stalePath); err == nil {
+			_ = os.RemoveAll(stalePath)
+		}
+	}
+	return nil
+}
+
+type agyPluginManifestDoc struct {
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description,omitempty"`
+}
+
+func renderAGYPluginManifest(name, description string) ([]byte, error) {
+	doc := agyPluginManifestDoc{
+		Name:        strings.TrimSpace(name),
+		Version:     "1.0.0",
+		Description: strings.TrimSpace(description),
+	}
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
+}
+
+func renderAGYMCPConfigJSON(mcps []MCPServerSpec) ([]byte, error) {
+	doc := map[string]any{
+		"mcpServers": agyMCPServersMap(mcps),
+	}
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -773,23 +869,7 @@ func renderCodexConfigTOML(mcps []MCPServerSpec, pref RuntimePref) ([]byte, erro
 		return []byte(b.String()), nil
 	}
 
-	servers := make(map[string]map[string]any, len(mcps))
-	for _, m := range mcps {
-		section := map[string]any{}
-		for k, v := range m.Extra {
-			section[k] = v
-		}
-		if m.Command != "" {
-			section["command"] = m.Command
-		}
-		if len(m.Args) > 0 {
-			section["args"] = m.Args
-		}
-		if len(m.Env) > 0 {
-			section["env"] = m.Env
-		}
-		servers[m.Name] = section
-	}
+	servers := codexMCPServersMap(mcps)
 
 	var mcpBuf bytes.Buffer
 	enc := toml.NewEncoder(&mcpBuf)
@@ -836,7 +916,7 @@ func renderClaudeSettings(inheritGlobal bool, userHome string, allowAmbientEnv b
 	}
 
 	if len(mcps) > 0 {
-		base["mcpServers"] = mcpServersMap(mcps)
+		base["mcpServers"] = claudeMCPServersMap(mcps)
 	} else {
 		delete(base, "mcpServers")
 	}
@@ -935,7 +1015,7 @@ func renderClaudeJSONAndAuth(boundaryDir, userHome string, allowAmbientEnv, skip
 	}
 
 	if len(mcps) > 0 {
-		doc["mcpServers"] = mcpServersMap(mcps)
+		doc["mcpServers"] = claudeMCPServersMap(mcps)
 	} else {
 		delete(doc, "mcpServers")
 	}
@@ -976,18 +1056,95 @@ func renderOpenCodeConfig(spec AgentSpec, mcps []MCPServerSpec, pref RuntimePref
 func mcpServersMap(mcps []MCPServerSpec) map[string]map[string]any {
 	servers := make(map[string]map[string]any, len(mcps))
 	for _, m := range mcps {
-		obj := map[string]any{}
-		for k, v := range m.Extra {
-			obj[k] = v
+		servers[m.Name] = rawMCPServerObject(m)
+	}
+	return servers
+}
+
+func rawMCPServerObject(m MCPServerSpec) map[string]any {
+	obj := map[string]any{}
+	for k, v := range m.Extra {
+		obj[k] = v
+	}
+	if m.Command != "" {
+		obj["command"] = m.Command
+	}
+	if len(m.Args) > 0 {
+		obj["args"] = append([]string(nil), m.Args...)
+	}
+	if len(m.Env) > 0 {
+		envCopy := make(map[string]string, len(m.Env))
+		for k, v := range m.Env {
+			envCopy[k] = v
 		}
-		if m.Command != "" {
-			obj["command"] = m.Command
+		obj["env"] = envCopy
+	}
+	return obj
+}
+
+func codexMCPServersMap(mcps []MCPServerSpec) map[string]map[string]any {
+	servers := make(map[string]map[string]any, len(mcps))
+	for _, m := range mcps {
+		servers[m.Name] = codexMCPServerObject(m)
+	}
+	return servers
+}
+
+func codexMCPServerObject(m MCPServerSpec) map[string]any {
+	obj := rawMCPServerObject(m)
+	if t, ok := obj["type"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "stdio", "streamable-http", "http":
+			delete(obj, "type")
 		}
-		if len(m.Args) > 0 {
-			obj["args"] = m.Args
+	}
+	if _, hasHTTPHeaders := obj["http_headers"]; !hasHTTPHeaders {
+		if hdrs, hasHeaders := obj["headers"]; hasHeaders {
+			obj["http_headers"] = hdrs
+			delete(obj, "headers")
 		}
-		if len(m.Env) > 0 {
-			obj["env"] = m.Env
+	}
+	return obj
+}
+
+func claudeMCPServersMap(mcps []MCPServerSpec) map[string]map[string]any {
+	servers := make(map[string]map[string]any, len(mcps))
+	for _, m := range mcps {
+		obj := rawMCPServerObject(m)
+		if _, hasHeaders := obj["headers"]; !hasHeaders {
+			if hdrs, hasHTTPHeaders := obj["http_headers"]; hasHTTPHeaders {
+				obj["headers"] = hdrs
+				delete(obj, "http_headers")
+			}
+		}
+		if t, ok := obj["type"].(string); ok {
+			if strings.EqualFold(strings.TrimSpace(t), "streamable-http") {
+				obj["type"] = "http"
+			}
+		} else if m.Command == "" {
+			if u, ok := obj["url"].(string); ok && strings.TrimSpace(u) != "" {
+				if strings.HasSuffix(strings.ToLower(strings.TrimSpace(u)), "/sse") {
+					obj["type"] = "sse"
+				} else {
+					obj["type"] = "http"
+				}
+			}
+		}
+		servers[m.Name] = obj
+	}
+	return servers
+}
+
+func agyMCPServersMap(mcps []MCPServerSpec) map[string]map[string]any {
+	servers := make(map[string]map[string]any, len(mcps))
+	for _, m := range mcps {
+		obj := rawMCPServerObject(m)
+		delete(obj, "type")
+		if _, hasHeaders := obj["headers"]; !hasHeaders {
+			if hdrs, hasHTTPHeaders := obj["http_headers"]; hasHTTPHeaders {
+				obj["headers"] = hdrs
+				delete(obj, "http_headers")
+			}
 		}
 		servers[m.Name] = obj
 	}

@@ -295,9 +295,13 @@ func discoverGlobalMCP(rt, userHome string, allowAmbientEnv bool, boundaryDir st
 		}
 	case RuntimeAGY:
 		if userHome != "" {
-			p := filepath.Join(userHome, ".gemini", "antigravity", "mcp_config.json")
-			if !pathIsInside(p, boundaryDir) {
-				merge(parseJSONMCPServers(p, false))
+			for _, p := range []string{
+				filepath.Join(userHome, ".gemini", "antigravity", "mcp_config.json"),
+				filepath.Join(userHome, ".gemini", "config", "mcp_config.json"),
+			} {
+				if !pathIsInside(p, boundaryDir) {
+					merge(parseJSONMCPServers(p, false))
+				}
 			}
 		}
 	}
