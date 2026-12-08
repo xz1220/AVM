@@ -45,7 +45,8 @@ effects. `cmd/avm/main.go` is the only composition root.
 
 | Layer | Package(s) | Responsibility |
 | --- | --- | --- |
-| Public SDK | `pkg/avm` | Reusable Go SDK for external hosts: declarative `AgentSpec` YAML load/parse/marshal, open-standard Agent Plugins 1.0 `LoadPluginDir`, `Materialize` for read-only global inheritance plus per-Agent isolated boundary projection, and `PrepareRun` for single-turn dynamic plugin overlays across `codex`, `claude-code`, `opencode`, and `agy`. |
+| Public SDK | `pkg/avm` | Reusable Go SDK for external hosts: declarative `AgentSpec` YAML load/parse/marshal, open-standard Agent Plugins 1.0 `LoadPluginDir`, `Materialize` for read-only global inheritance plus per-Agent isolated boundary projection, and `PrepareRun` for single-turn dynamic plugin overlays across `codex`, `claude-code`, `opencode`, and `agy`. Pure configuration/boundary layer; never imports `pkg/runner`. |
+| Optional CLI Runner SDK | `pkg/runner` | Standalone, zero-dependency execution engine for local `codex`, `claude`, and `agy` CLIs: pre-launch permission validation, argument building (`--add-dir` dedup, secret/prompt redaction), Unix process-group cleanup, streaming idle + hard wall-clock timeouts, and real-time `OnStep` / `OnSessionRef` / `Usage` parsing. |
 | Presentation | `internal/presentation/cli`, `internal/presentation/render` | Cobra commands, flag/stdin parsing, human and JSON rendering. The Go CLI is non-interactive plumbing; interactive UX belongs outside this layer. |
 | Application model | `internal/app/model` | AVM-stable product types: `Agent`, capability records/candidates, package manifests, run previews/results, diagnostics, request DTOs, and JSON/YAML tags. |
 | Application service | `internal/app/service` | Use-case orchestration: `AgentService`, `RunService`, `PreferenceService`, `PackageService`, `CapabilityService`, `DiagnosticsService`, and `SystemService`. |
@@ -229,6 +230,27 @@ materializer directly without invoking the CLI subprocess by importing
     `.agents/plugins/<name>/` + `--add-dir`) without mutating `Base.StateDir`,
     and returns an idempotent `Cleanup` closure that never touches
     `Base.SessionsDir`.
+
+## Optional CLI Runner SDK (`pkg/runner`)
+
+External hosts that want a shared, battle-tested subprocess execution layer for
+`codex`, `claude`, and `agy` can import `github.com/xz1220/agent-vm/pkg/runner`
+independently of `pkg/avm`.
+
+- **Strict isolation**: `pkg/avm` remains a pure configuration and boundary
+  materialization layer and never imports `pkg/runner` (enforced by static AST
+  unit test). `pkg/runner` uses only the Go standard library and contains no
+  host-specific domain logic.
+- **Composable with `pkg/avm`**: `PreparedBoundary` and `PreparedRun` outputs
+  (`Env`, `LaunchArgs`) plug directly into `runner.Request.ExtraEnv` (or
+  `Request.Env`) and `Request.LaunchArgs`, with automatic AGY `--add-dir`
+  deduplication and token/prompt redaction in `Result.SanitizedArgs`.
+- **Execution reliability**: Unix `Setpgid` process-group isolation with
+  `SIGTERM` -> grace -> `SIGKILL` teardown (plus cross-platform `!unix` build
+  support), activity-refreshed `IdleTimeout` combined with a wall-clock
+  `HardMaxTimeout` ceiling, real-time `OnStep` / `OnSessionRef` callbacks,
+  token `Usage` aggregation, and structured JSON error extraction when `stderr`
+  is empty.
 
 ## AVM Home Layout
 
