@@ -45,11 +45,11 @@ effects. `cmd/avm/main.go` is the only composition root.
 
 | Layer | Package(s) | Responsibility |
 | --- | --- | --- |
-| Public SDK | `pkg/avm` | Reusable Go SDK for external hosts: declarative `AgentSpec` YAML load/parse/marshal and `Materialize` for read-only global inheritance plus per-Agent isolated boundary projection across `codex`, `claude-code`, `opencode`, and `agy`. |
+| Public SDK | `pkg/avm` | Reusable Go SDK for external hosts: declarative `AgentSpec` YAML load/parse/marshal, open-standard Agent Plugins 1.0 `LoadPluginDir`, `Materialize` for read-only global inheritance plus per-Agent isolated boundary projection, and `PrepareRun` for single-turn dynamic plugin overlays across `codex`, `claude-code`, `opencode`, and `agy`. |
 | Presentation | `internal/presentation/cli`, `internal/presentation/render` | Cobra commands, flag/stdin parsing, human and JSON rendering. The Go CLI is non-interactive plumbing; interactive UX belongs outside this layer. |
 | Application model | `internal/app/model` | AVM-stable product types: `Agent`, capability records/candidates, package manifests, run previews/results, diagnostics, request DTOs, and JSON/YAML tags. |
 | Application service | `internal/app/service` | Use-case orchestration: `AgentService`, `RunService`, `PreferenceService`, `PackageService`, `CapabilityService`, `DiagnosticsService`, and `SystemService`. |
-| Runtime integration | `internal/runtime`, `internal/runtime/{codex,claudecode,opencode}` | `Driver`, `Registry`, runtime value objects, capability discovery/export, Agent-to-runtime planning, boundary calculation, and launch specs. |
+| Runtime integration | `internal/runtime`, `internal/runtime/{codex,claudecode,opencode,agy}` | `Driver`, `Registry`, runtime value objects, capability discovery/export, Agent-to-runtime planning, boundary calculation, and launch specs. |
 | Infrastructure | `internal/infra/{home,agentstore,capstore,packageio,prefstore,runlog,process,managedfile,boundarymigrate,profileskills,fsutil}` | Filesystem and process side effects: AVM home layout, Agent YAML persistence, content-addressed capability store, package zip IO, preferences YAML persistence with locking, run log, atomic runtime-managed writes, process spawning, legacy boundary migration, profile shared skill filesystem primitives, and low-level file helpers. |
 
 ```
@@ -181,9 +181,9 @@ Current registered drivers:
   paths, managed `CLAUDE.md` and settings/auth projection.
 - `opencode`: OpenClaw-style state/config/agent environment variables and
   `agent --local` launch behavior.
-- `agy`: boundary `AGENTS.md` and `skills/<name>/SKILL.md` projection with
-  honest field mappings (`rendered_as_instructions` / `unsupported`) and no
-  synthetic environment variables.
+- `agy`: native `.agents/plugins/<agent>/` bundle projection (`plugin.json`,
+  `mcp_config.json`, `skills/<name>/SKILL.md`, and `rules/AGENTS.md`) mounted
+  via `--add-dir <boundary>` without synthetic environment variables.
 
 Runtime-specific details should stay in the driver package and, when useful for
 research, in `docs/engineering/runtime-research/`.
@@ -203,7 +203,8 @@ materializer directly without invoking the CLI subprocess by importing
 - **Default-inherit + per-Agent divergence (`Materialize`)**:
   `Materialize(ctx, MaterializeOptions{...})` projects an `AgentSpec` into a
   caller-owned `BoundaryDir` and returns a `*PreparedBoundary` containing
-  normalized runtime name, `Env` overrides, `InstructionsFile`/`InstructionsText`,
+  normalized runtime name, `Env` overrides, `LaunchArgs` (such as
+  `["--add-dir", StateDir]` for `agy`), `InstructionsFile`/`InstructionsText`,
   `SessionsDir`, sorted `EffectiveSkills`/`EffectiveMCP`, `Mappings`, and
   non-fatal `Warnings`.
   - When `InheritGlobal` is `true`, `Materialize` performs a strictly read-only
@@ -217,6 +218,17 @@ materializer directly without invoking the CLI subprocess by importing
   - All boundary writes are atomic (`temp -> rename`, with `0600` mode for
     configs and credentials) and confined within `BoundaryDir`; the user's home
     directory is never modified.
+- **Open-standard plugin loading & single-turn overlay (`LoadPluginDir`, `PrepareRun`)**:
+  - `LoadPluginDir(dir)` parses an Agent Plugins 1.0 directory (`plugin.json` or
+    `.claude-plugin/plugin.json`, `mcp.json`, `skills/`, and `rules/*.md`) into
+    a runtime-neutral `PluginSpec`.
+  - `PrepareRun(ctx, PrepareRunOptions{Base, Plugins, TempDir})` overlays
+    `Plugins` for a single execution inside a private `0700` temporary directory
+    (Codex `-c mcp_servers.*` + overlaid per-run `CODEX_HOME` skills; Claude
+    Code `0600` temporary JSON + `--mcp-config` / `--plugin-dir`; AGY per-run
+    `.agents/plugins/<name>/` + `--add-dir`) without mutating `Base.StateDir`,
+    and returns an idempotent `Cleanup` closure that never touches
+    `Base.SessionsDir`.
 
 ## AVM Home Layout
 

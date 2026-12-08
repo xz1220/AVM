@@ -633,6 +633,8 @@ func TestMaterialize_BlankSlate_InheritGlobalFalse(t *testing.T) {
 func TestMaterialize_AGYAndOpenCode_MappingsAndLayout(t *testing.T) {
 	fakeHome := t.TempDir()
 	mustWriteFile(t, filepath.Join(fakeHome, ".agents", "skills", "shared-skill", "SKILL.md"), []byte("# shared\n"), 0o644)
+	mustWriteFile(t, filepath.Join(fakeHome, ".gemini", "antigravity", "mcp_config.json"), []byte(`{"mcpServers":{"legacy-agy-mcp":{"command":"legacy-bin"},"override-agy-mcp":{"command":"old-bin"}}}`), 0o600)
+	mustWriteFile(t, filepath.Join(fakeHome, ".gemini", "config", "mcp_config.json"), []byte(`{"mcpServers":{"global-agy-mcp":{"url":"http://127.0.0.1:9100/mcp"},"override-agy-mcp":{"command":"new-bin"}}}`), 0o600)
 	mustWriteFile(t, filepath.Join(fakeHome, ".openclaw", "openclaw.json"), []byte(`{"mcp":{"servers":{"oc-mcp":{"command":"oc-bin"}}}}`), 0o600)
 
 	agentDir := t.TempDir()
@@ -646,8 +648,9 @@ func TestMaterialize_AGYAndOpenCode_MappingsAndLayout(t *testing.T) {
 		},
 		Instructions:  Instructions{System: "Be concise."},
 		InheritGlobal: true,
+		DisabledMCP:   []string{"legacy-agy-mcp"},
 		MCPServers: []MCPServerSpec{
-			{Name: "custom-mcp", Command: "custom-mcp-bin"},
+			{Name: "custom-mcp", Command: "custom-mcp-bin", Extra: map[string]any{"type": "stdio"}},
 		},
 		Runtimes: []RuntimePref{
 			{Runtime: "agy", Default: true},
@@ -657,6 +660,10 @@ func TestMaterialize_AGYAndOpenCode_MappingsAndLayout(t *testing.T) {
 
 	// 1) AGY
 	agyDir := filepath.Join(t.TempDir(), "agy-boundary")
+	// Pre-seed legacy layout to ensure Materialize cleans it up on upgrade.
+	mustWriteFile(t, filepath.Join(agyDir, "AGENTS.md"), []byte("stale legacy"), 0o600)
+	mustWriteFile(t, filepath.Join(agyDir, "skills", "stale-legacy", "SKILL.md"), []byte("stale"), 0o644)
+
 	agyRes, err := Materialize(context.Background(), MaterializeOptions{
 		Runtime:     "agy",
 		BoundaryDir: agyDir,
@@ -673,25 +680,62 @@ func TestMaterialize_AGYAndOpenCode_MappingsAndLayout(t *testing.T) {
 	if len(agyRes.Env) != 0 {
 		t.Errorf("agy should not fabricate env vars, got %+v", agyRes.Env)
 	}
+	if !reflect.DeepEqual(agyRes.LaunchArgs, []string{"--add-dir", agyDir}) {
+		t.Errorf("agy LaunchArgs = %v, want [--add-dir %s]", agyRes.LaunchArgs, agyDir)
+	}
 	if agyRes.SessionsDir != "" {
 		t.Errorf("agy SessionsDir = %q, want empty", agyRes.SessionsDir)
 	}
-	if agyRes.InstructionsFile != filepath.Join(agyDir, "AGENTS.md") {
+	agyPluginDir := filepath.Join(agyDir, ".agents", "plugins", "multi-rt-bot")
+	if agyRes.InstructionsFile != filepath.Join(agyPluginDir, "rules", "AGENTS.md") {
 		t.Errorf("agy InstructionsFile = %q", agyRes.InstructionsFile)
 	}
 	if _, err := os.Stat(agyRes.InstructionsFile); err != nil {
-		t.Fatalf("agy AGENTS.md missing: %v", err)
+		t.Fatalf("agy rules/AGENTS.md missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(agyDir, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Errorf("legacy root AGENTS.md should have been pruned")
 	}
 	if !reflect.DeepEqual(agyRes.EffectiveSkills, []string{"local-skill", "shared-skill"}) {
 		t.Errorf("agy EffectiveSkills = %v", agyRes.EffectiveSkills)
 	}
 	for _, skillName := range agyRes.EffectiveSkills {
-		if _, err := os.Stat(filepath.Join(agyDir, "skills", skillName, "SKILL.md")); err != nil {
+		if _, err := os.Stat(filepath.Join(agyPluginDir, "skills", skillName, "SKILL.md")); err != nil {
 			t.Errorf("agy skill %q missing SKILL.md: %v", skillName, err)
 		}
 	}
-	if len(agyRes.EffectiveMCP) != 0 {
-		t.Errorf("agy EffectiveMCP should be empty (unsupported), got %v", agyRes.EffectiveMCP)
+	if !reflect.DeepEqual(agyRes.EffectiveMCP, []string{"custom-mcp", "global-agy-mcp", "override-agy-mcp"}) {
+		t.Errorf("agy EffectiveMCP = %v", agyRes.EffectiveMCP)
+	}
+
+	// Verify plugin.json and mcp_config.json mode 0600 and schema compliance.
+	for _, rel := range []string{"plugin.json", "mcp_config.json", filepath.Join("rules", "AGENTS.md")} {
+		st, err := os.Stat(filepath.Join(agyPluginDir, rel))
+		if err != nil {
+			t.Fatalf("stat %s: %v", rel, err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Errorf("agy %s mode = %o, want 0600", rel, st.Mode().Perm())
+		}
+	}
+	var agyMCPDoc struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	rawAGYMCP, err := os.ReadFile(filepath.Join(agyPluginDir, "mcp_config.json"))
+	if err != nil {
+		t.Fatalf("read mcp_config.json: %v", err)
+	}
+	if err := json.Unmarshal(rawAGYMCP, &agyMCPDoc); err != nil {
+		t.Fatalf("unmarshal mcp_config.json: %v", err)
+	}
+	if _, leaked := agyMCPDoc.MCPServers["legacy-agy-mcp"]; leaked {
+		t.Errorf("DisabledMCP legacy-agy-mcp leaked into mcp_config.json")
+	}
+	if agyMCPDoc.MCPServers["override-agy-mcp"]["command"] != "new-bin" {
+		t.Errorf("expected ~/.gemini/config/mcp_config.json to override legacy path, got %+v", agyMCPDoc.MCPServers["override-agy-mcp"])
+	}
+	if _, hasType := agyMCPDoc.MCPServers["custom-mcp"]["type"]; hasType {
+		t.Errorf("agy mcp_config.json must omit \"type\" field for native strict validation, got %+v", agyMCPDoc.MCPServers["custom-mcp"])
 	}
 
 	agyMappings := map[string]MappingStatus{}
@@ -704,7 +748,7 @@ func TestMaterialize_AGYAndOpenCode_MappingsAndLayout(t *testing.T) {
 		"identity.role":        MappingRenderedAsInstructions,
 		"instructions":         MappingNative,
 		"skills":               MappingNative,
-		"mcp":                  MappingUnsupported,
+		"mcp":                  MappingNative,
 		"runtimes":             MappingIgnored,
 	}
 	for field, want := range wantAGYMappings {

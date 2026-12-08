@@ -98,6 +98,16 @@ type MCPServerSpec struct {
 	Extra   map[string]any    `yaml:"extra,omitempty"   json:"extra,omitempty"`
 }
 
+// PluginSpec declaratively represents an open-standard Agent Plugins 1.0 bundle
+// (plugin.json + mcp.json + skills/ + optional rules/instructions).
+type PluginSpec struct {
+	Name         string          `yaml:"name"                   json:"name"`
+	Description  string          `yaml:"description,omitempty"  json:"description,omitempty"`
+	SkillDirs    []string        `yaml:"skill_dirs,omitempty"   json:"skill_dirs,omitempty"`
+	MCPServers   []MCPServerSpec `yaml:"mcp_servers,omitempty"  json:"mcp_servers,omitempty"`
+	Instructions string          `yaml:"instructions,omitempty" json:"instructions,omitempty"`
+}
+
 // RuntimePref expresses which runtimes an Agent prefers together with optional
 // per-runtime model and reasoning effort hints.
 type RuntimePref struct {
